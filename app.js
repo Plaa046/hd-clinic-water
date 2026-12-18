@@ -33,11 +33,27 @@ const DRUGS=['Hemax 4000 ui'];
 /* รายชื่อบุคลากรตั้งต้น (ชื่อกลางๆ แต่ละหน่วยเพิ่มชื่อจริงเองจาก dropdown) */
 const STAFF0=['พยาบาล A','พยาบาล B','พยาบาล C','ผู้ช่วยพยาบาล A','ผู้ช่วยพยาบาล B','เจ้าหน้าที่ระบบน้ำ A'];
 /* ---------- state ---------- */
-const KEY='hd2';
+/* QR ของหน่วย: ลิงก์เว็บ + ?hcode=รหัส 5 หลัก (&name=ชื่อหน่วย) สแกนแล้วใส่ใน HCode และใช้ข้อมูลหน่วยของรหัสนั้น (แก้ได้ใน config)
+   ข้อมูลอื่นไม่เปลี่ยน เมื่อต่อฐานข้อมูลจริง ให้แนบ S.hcode ไปกับทุกบันทึก ข้อมูลจึงเป็นของหน่วยนั้น */
+const QRH=(()=>{const q=new URLSearchParams(location.search);const h=(q.get('hcode')||'').replace(/\D/g,'');
+  const n=(q.get('name')||'').trim().slice(0,60);
+  if(q.has('hcode')||q.has('name')){const u=new URL(location.href);u.searchParams.delete('hcode');u.searchParams.delete('name');history.replaceState(null,'',u.pathname+u.search+u.hash)}
+  return /^\d{5}$/.test(h)?{h,n}:null})();
+/* ข้อมูลแยกตามหน่วย: หน่วยละชุดใน localStorage "hd2:<HCode>" (hd2Unit = หน่วยที่ใช้งานล่าสุด)
+   ยังไม่มี HCode ใช้ "hd2" ชั่วคราว ข้อมูลชุดเดิมก่อนแยกหน่วยย้ายไปเป็นของ HCode ที่ใช้อยู่ */
+const unitKey=h=>h?'hd2:'+h:'hd2';
+const PREV=(()=>{let o=null;try{o=JSON.parse(localStorage.getItem('hd2'))}catch(e){}
+  const h=o&&/^\d{5}$/.test(o.hcode||'')?o.hcode:'';
+  if(h&&!localStorage.getItem(unitKey(h))){if(o.base===undefined)o.base=true;o.shared=true;localStorage.setItem(unitKey(h),JSON.stringify(o));
+    const mv=(a,b)=>{const v=localStorage.getItem(a);if(v!=null){localStorage.setItem(b,v);localStorage.removeItem(a)}};
+    mv('hd2By','hd2By:'+h);
+    localStorage.removeItem('hd2');if(!localStorage.getItem('hd2Unit'))localStorage.setItem('hd2Unit',h)}
+  return localStorage.getItem('hd2Unit')||''})();
+let KEY=unitKey(QRH?QRH.h:PREV);
 let S;
 /* เริ่มต้นว่าง: ไม่มีรายการฟอก รอบส่ง Hct สต็อก หรือบันทึกระบบน้ำ มีแค่ทะเบียนผู้ป่วยของหน่วย (data.js) และชื่อรายการสต็อก */
 function seed(){
-  return {v:2,hcode:'',nBeds:20,beds:Array(20).fill(null),recs:[],hct:{},pts:{},defSend:'Y',seq:1,
+  return {v:2,base:false,hcode:'',nBeds:20,beds:Array(20).fill(null),recs:[],hct:{},pts:{},defSend:'Y',seq:1,
     pkgs:[],log:[],sks:'',water:{},card:{},staff:STAFF0.slice(),
     stock:{items:[
       {id:'esa',nm:'Hemax 4000 ui',unit:'เข็ม',min:20,lots:[]},
@@ -52,19 +68,36 @@ function seed(){
 const USE0={bl:1,nd:1};
 const fixStock=v=>{(v.stock?.items||[]).forEach(i=>{if(i.use===undefined)i.use=USE0[i.id]??0;if(!i.kind)i.kind=i.id==='esa'?'esa':/^dz/.test(i.id)?'dz':''})};
 function load(){let old=null;try{old=JSON.parse(localStorage.getItem(KEY))}catch(e){}
-  if(old&&old.v===2){fixStock(old);old.water=old.water||{};old.card=old.card||{};old.staff=old.staff||STAFF0.slice();return old}
+  if(old&&old.v===2){fixStock(old);old.water=old.water||{};old.card=old.card||{};old.staff=old.staff||STAFF0.slice();if(old.base===undefined)old.base=true;return old}
   /* ข้อมูลรุ่นก่อน (v1) มีรายการฟอกตั้งต้น: เริ่มใหม่ว่าง เก็บไว้แค่ HCode และรายชื่อบุคลากร */
-  const n=seed();fixStock(n);if(old){n.hcode=old.hcode||'';if(old.staff)n.staff=old.staff}return n}
+  const n=seed();fixStock(n);if(old){n.base=true;n.hcode=old.hcode||'';if(old.staff)n.staff=old.staff}return n}
 function save(){localStorage.setItem(KEY,JSON.stringify(S))}
 S=load();save();
 /* ผู้ป่วยใหม่ที่เพิ่มเอง (ไม่อยู่ในทะเบียนจาก Backup) ต่อท้ายรายชื่อ ลำดับเดิมไม่ขยับ */
-const addNewP=()=>(S.newP||[]).forEach(p=>{if(!D.P.some(q=>q[0]===p[0]))D.P.push(p)});addNewP();
+/* ทะเบียนจาก Backup (data.js) ใช้เฉพาะชุดข้อมูลเดิมที่มีมาก่อนแยกหน่วย (S.base) หน่วยใหม่เริ่มจากทะเบียนว่าง */
+const P0=D.P.slice();
+const addNewP=()=>{D.P.length=0;if(S.base)D.P.push(...P0);(S.newP||[]).forEach(p=>{if(!D.P.some(q=>q[0]===p[0]))D.P.push(p)})};addNewP();
 /* เปิดโปรแกรมใหม่: หน้าหลักว่าง ยังไม่มีผู้ป่วย (แบบโปรแกรมเดิม) */
 if(!sessionStorage.hd2open){sessionStorage.hd2open=1;S.cur=null;save()}
 
 const pt=i=>{const p=D.P[i];const o=S.pts[p[0]]||{};return {...o,i,hn:p[0],name:o.name||p[1],right:o.right||RT[p[2]]||'X',status:o.status||p[3]}};
 const lastSess=i=>{let m='';S.recs.forEach(r=>{if(r.pi===i&&r.date>m)m=r.date});return m};
 const fee=r=>FEE[r]||FEE.X;
+/* ข้อมูลหน่วย แพทย์ และอัตราเบิก เก็บแยกตาม HCode: S.units[hcode]={name,unit,docs,fee} สแกน QR ของหน่วยไหน ใช้ชุดของหน่วยนั้น */
+const S0=()=>{const k=S.hcode||'-';S.units=S.units||{};return S.units[k]=S.units[k]||{name:S.hcodeName||'',unit:{},docs:[]}};
+const FEE0=JSON.parse(JSON.stringify(FEE));
+const applyFee=()=>Object.keys(FEE0).forEach(k=>Object.assign(FEE[k],FEE0[k],(S0().fee||{})[k]||{}));
+/* สลับไปใช้ข้อมูลของหน่วย h (ยังไม่เคยใช้ในเครื่องนี้ = เริ่มว่าง) */
+const useUnit=(h,nm)=>{
+  if(S.hcode!==h){save();
+    /* "hd2" = ข้อมูลในเครื่องที่ยังไม่มีเจ้าของ: เป็นของ HCode แรกที่กรอกเอง (ไม่ใช่จาก QR) และใช้ฐานข้อมูลน้ำกลาง (shared) */
+    if(!localStorage.getItem(unitKey(h))&&h!==(QRH&&QRH.h)&&localStorage.getItem('hd2')){KEY='hd2';S=load();localStorage.removeItem('hd2');S.shared=true}
+    else{KEY=unitKey(h);S=load()}
+    S.cur=null;KEY=unitKey(h);S.hcode=h;addNewP()}
+  localStorage.setItem('hd2Unit',h);
+  const u=S0();if(nm&&!u.name)u.name=nm;S.hcodeName=u.name||'';applyFee();save()};
+if(S.unit||S.docs||S.fee){const u=S0();if(S.unit)u.unit=S.unit;if(S.docs)u.docs=S.docs;if(S.fee)u.fee=S.fee;delete S.unit;delete S.docs;delete S.fee}
+delete S.hcodeQR;if(QRH)useUnit(QRH.h,QRH.n);else if(S.hcode)useUnit(S.hcode);else applyFee();save();
 function claimOf(x){
   const f=fee(x.right);let hd=x.claim?(f.fee??0):0,esa=0,lab=0;
   (x.drugs||[]).forEach(d=>esa+=(f.drug??0)*(num(d.q)||0));
@@ -154,18 +187,24 @@ function enterNext(root){root.addEventListener('keydown',e=>{
 /* ---------- หัวหน้าจอ ---------- */
 function tick(){const d=new Date();$('#dNow').textContent=th(iso(d));$('#tNow').textContent=pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())}
 setInterval(tick,1000);tick();
-function head(){ $('#hcode').textContent=S.hcode||''; $('#curHn').textContent=S.cur!=null&&D.P[S.cur]?pt(S.cur).hn:''; }
-$('#cfgBtn').onclick=async()=>{
-  const v=await ask({title:'config',body:`<label class="f">รหัสหน่วยบริการ (HCode)<input class="in" id="cfH" value="${esc(S.hcode)}" inputmode="numeric" autofocus></label>
-    <p class="muted mt">อัตราเบิกที่ใช้คิด: C ${FEE.C.fee}+ยา ${FEE.C.drug} · S ${FEE.S.fee}+ยา ${FEE.S.drug} · U ยา ${FEE.U.drug} · X ยังไม่ตั้ง</p>`,
-    buttons:[{label:'ยกเลิก',value:null,cancel:true},{label:'บันทึก',cls:'pri',value:o=>$('#cfH',o).value.trim()}]});
-  if(v!=null){S.hcode=v;save();head();route()}
-};
+function head(){ let ub=$('#unitB');if(!ub){ub=document.createElement('span');ub.id='unitB';ub.className='unitb';$('.top .cfg').after(ub)}
+  ub.hidden=!S.hcode;ub.innerHTML='HCode <b>'+esc(S.hcode||'')+'</b>'+(S.hcodeName?' · '+esc(S.hcodeName):'');
+  $('#hcode').textContent=S.hcode||''; }
+$('#cfgBtn').onclick=()=>go('set');
+/* ไม่มี HCode (ไม่ได้สแกน QR และยังไม่เคยกรอก) ต้องกรอกก่อนใช้งาน */
+async function needHcode(){
+  if(S.hcode)return;
+  const v=await ask({title:'กรอกรหัสหน่วยบริการ',body:`<div class="bad" style="margin-bottom:10px">ไม่พบรหัสหน่วยงาน กรุณากรอก HCode</div>
+    <label class="f">รหัสหน่วยบริการ (HCode) *<input class="in num" id="nhH" inputmode="numeric" maxlength="5" placeholder="ตัวเลข 5 หลัก" autofocus></label><div id="nhErr" class="mt2"></div>`,
+    onOpen:o=>{const i=$('#nhH',o);i.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('.ft .btn.pri',o).click()}})},
+    buttons:[{label:'บันทึก',cls:'pri',check:o=>{const ok=/^\d{5}$/.test($('#nhH',o).value.trim());$('#nhErr',o).innerHTML=ok?'':'<div class="bad">HCode ต้องเป็นตัวเลข 5 หลัก</div>';return ok},value:o=>$('#nhH',o).value.trim()}]});
+  if(v){useUnit(v);save();head();route()}else needHcode();
+}
 
 /* ---------- เส้นทาง ---------- */
 let tabHD='cur', selDay=null, sumShowN=false;
 function go(h){location.hash=h}
-$('#prog').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(!b)return;if(b.dataset.go==='quit')return quit();go(b.dataset.go==='hd'?'hd/'+tabHD:b.dataset.go)});
+$('#prog').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(!b)return;if(b.dataset.go==='quit')return leaveSet().then(ok=>ok&&quit());leaveSet().then(ok=>ok&&go(b.dataset.go==='hd'?'hd/'+tabHD:b.dataset.go))});
 /* เลิกงาน: สรุปงานค้างแล้วกลับหน้าหลัก */
 async function quit(){
   const inBed=S.beds.filter(Boolean).length,toPack=S.recs.filter(r=>r.st==='ready'||r.st==='resend').length,out=S.pkgs.filter(p=>p.st==='out').length,fix=S.recs.filter(r=>r.st==='fix').length;
@@ -178,7 +217,7 @@ $('#pickBtn').onclick=()=>pickPatient();
 document.addEventListener('click',e=>{if(e.target.closest('[data-card]'))readCard()});
 document.addEventListener('change',e=>{if(e.target.name==='nd'){const z=$('#dzItem');if(z)z.classList.toggle('hide',e.target.value!=='Y')}});
 /* dropdown รายชื่อบุคลากร: เลือก "+ เพิ่มชื่อใหม่" แล้วพิมพ์ชื่อ เก็บไว้ใช้ครั้งต่อไป */
-const staffSel=(id,v)=>{v=v||localStorage.getItem('hd2By')||'';const L=S.staff.includes(v)||!v?S.staff:[...S.staff,v];
+const staffSel=(id,v)=>{v=v||localStorage.getItem('hd2By:'+S.hcode)||'';const L=S.staff.includes(v)||!v?S.staff:[...S.staff,v];
   return `<select class="in" id="${id}" data-staff><option value="">— เลือกชื่อ —</option>${L.map(n=>`<option ${n===v?'selected':''}>${esc(n)}</option>`).join('')}<option value="__new">+ เพิ่มชื่อใหม่…</option></select>`};
 document.addEventListener('change',async e=>{const sl=e.target.closest('select[data-staff]');if(!sl||sl.value!=='__new')return;
   const n=await ask({title:'เพิ่มชื่อบุคลากร',body:'<label class="f">ชื่อ - สกุล<input class="in" id="nS" autofocus></label>',
@@ -187,7 +226,7 @@ document.addEventListener('change',async e=>{const sl=e.target.closest('select[d
   else sl.value=''});
 /* อ่านบัตรประชาชน
    ต่อเครื่องอ่านบัตรจริง: กำหนด window.HD_CARD_READER = async () => ({cid:'เลขบัตร 13 หลัก', name, ...})
-   ระบบจะหา HN จากเลขบัตรในทะเบียน (ช่อง เลขประจำตัวประชาชน ในหน้าหลัก)
+   ระบบจะหา HN จากเลขบัตรในทะเบียน (ช่อง เลขประจำตัวประชาชน ในข้อมูลผู้ป่วย)
    ยังไม่ได้ต่อเครื่อง: ให้เลือกผู้ป่วยที่ถือบัตรแทน */
 async function readCard(){
   const real=typeof window.HD_CARD_READER==='function';const formOpen=!!$('#topArea .form');
@@ -196,7 +235,7 @@ async function readCard(){
     const r=await ask({title:'อ่านบัตร',body:'<div class="cardw"><div class="spin"></div>กำลังอ่านบัตร…</div>',buttons:[],onOpen:(ov,done)=>{window.HD_CARD_READER().then(v=>done({v}),err=>done({err}))}});
     if(r.err||!r.v?.cid){await info('อ่านบัตรไม่สำเร็จ','ตรวจว่าเสียบบัตรถูกด้าน และเครื่องอ่านบัตรเชื่อมต่ออยู่ แล้วกดอ่านบัตรอีกครั้ง');return}
     cid=String(r.v.cid).replace(/\D/g,'');i=D.P.findIndex((_,k)=>(pt(k).cid||'').replace(/\D/g,'')===cid);
-    if(i<0){await info('ไม่พบในทะเบียน',`ไม่พบเลขบัตร ${esc(cid)} ในทะเบียนผู้ป่วย<br>ใส่เลขประจำตัวประชาชนที่หน้าหลักก่อน`);return}
+    if(i<0){await info('ไม่พบในทะเบียน',`ไม่พบเลขบัตร ${esc(cid)} ในทะเบียนผู้ป่วย<br>ใส่เลขประจำตัวประชาชนในข้อมูลผู้ป่วยที่หน้าทะเบียนก่อน`);return}
   }else{
     const cur=S.cur!=null&&D.P[S.cur]?S.cur:null;
     const inBed=new Set(S.beds.filter(Boolean).map(b=>b.pi));
@@ -214,7 +253,7 @@ async function readCard(){
     buttons:[{label:'ตกลง',cls:'pri',value:true,cancel:true}]});
   if(formOpen){if(S.cur===i&&$('#fNameBox'))$('#fNameBox').classList.toggle('gov',p.right==='C');
     $$('.beds tbody tr').forEach(tr=>{const b=S.beds[+tr.dataset.u];if(b&&b.pi===i)$('td.nm',tr).classList.toggle('gov',green(b.right||p.right,p.hn,b.date))})}
-  else route();
+  else if(!setDirty)route();
 }
 addEventListener('hashchange',route);
 /* แถบเตือน: วันนี้ยังไม่ได้ตรวจระบบน้ำ (ต้องตรวจทุกวัน) ขึ้นทุกหน้ายกเว้นหน้าระบบน้ำ */
@@ -222,19 +261,22 @@ let wGoToday=false;
 function waterAlert(p){let wa=$('#wAlert');const need=p!=='water'&&!S.water[TODAY];
   if(!need){wa&&wa.remove();return}
   if(!wa){wa=document.createElement('div');wa.id='wAlert';wa.setAttribute('role','status');$('#main').before(wa)}
-  wa.innerHTML='<span><b>วันนี้ยังไม่ได้ตรวจระบบน้ำ</b> ต้องตรวจทุกวัน</span><button class="btn sm" type="button">ไปตรวจระบบน้ำ</button>';
+  wa.innerHTML='<span><b>วันนี้ยังไม่ได้ตรวจระบบน้ำ</b> ต้องตรวจทุกวัน</span>'+(p==='home'?'':'<button class="btn sm" type="button">ไปตรวจระบบน้ำ</button>');
+  if(p==='home')return;
   $('button',wa).onclick=()=>{wGoToday=true;go('water')}}
 function route(){
   let h=location.hash.slice(1);
   if(!h)h=innerWidth<768?'stock':'home';
   const [p,t]=h.split('/');
   $$('#prog [data-go]').forEach(b=>b.classList.toggle('on',b.dataset.go===p));
-  $('#pickBtn').classList.toggle('hide',p!=='hd'&&p!=='home');
-  $('#cardBtn').classList.toggle('hide',!['hd','home','reg'].includes(p));
+  $('#cfgBtn').classList.toggle('on',p==='set');setDirty=false;
+  $('#pickBtn').classList.toggle('hide',p!=='hd');
+  $('#cardBtn').classList.toggle('hide',!['hd','reg'].includes(p));
   head();
   if(p!=='hd')$('#main').classList.remove('fit');
   if(p==='home'){$('#pageTtl').textContent='หน่วยไตเทียม';renderHome()}
-  else if(p==='reg'){$('#pageTtl').textContent='ทะเบียนผู้ป่วย';renderReg()}
+  else if(p==='reg'){$('#pageTtl').textContent='ทะเบียนผู้ป่วย';if(PT_EDIT&&t==='p'&&regPt!=null&&D.P[regPt])renderPt();else renderReg()}
+  else if(p==='set'){$('#pageTtl').textContent='ตั้งค่า';renderSet(t)}
   else if(p==='stock'){$('#pageTtl').textContent='สต็อก';renderStock()}
   else if(p==='water'){$('#pageTtl').textContent='ระบบน้ำ';wDay=wGoToday?TODAY:null;wGoToday=false;wOpen()}
   else{$('#pageTtl').textContent='หน่วยไตเทียม';tabHD=['cur','sum','xfer'].includes(t)?t:'cur';renderHD()}
@@ -293,9 +335,8 @@ addEventListener('resize',()=>requestAnimationFrame(fitRows));
 /* ----- เลือกผู้ป่วย: ตารางรายชื่อแทรกขึ้นด้านบน เลือกแล้วยุบหาย (โปรแกรมเดิม) ----- */
 let pendPick=null;
 function pickPatient(toBed){
-  const onHome=!!$('#main .home');
-  if(!onHome&&location.hash!=='#hd/cur'){pendPick={toBed};go('hd/cur');return}
-  const busy=new Set(onHome?[]:S.beds.filter(Boolean).map(b=>b.pi));
+  if(location.hash!=='#hd/cur'){pendPick={toBed};go('hd/cur');return}
+  const busy=new Set(S.beds.filter(Boolean).map(b=>b.pi));
   const doneToday=new Set(S.recs.filter(r=>r.date===TODAY).map(r=>r.pi));
   let sel=null;const box=$('#topArea');
   box.innerHTML=`<div class="fpanel pick">
@@ -309,14 +350,14 @@ function pickPatient(toBed){
     <div class="pkm">
       <div style="flex:1;min-width:0"><label class="f search">ค้นหาชื่อหรือ HN<input class="in" id="pq" autocomplete="off" placeholder="พิมพ์ชื่อหรือ HN แล้วกด Enter"></label>
         <div class="tw mt2" id="ptw"><table class="g"><thead><tr><th>hreg</th><th>hn</th><th>name</th><th>flag</th><th>T</th><th>last sess</th><th class="c">u</th><th class="c">sh</th><th class="n">BF</th><th class="c">PT</th><th>Date Eff</th><th>Date Exp</th></tr></thead><tbody id="plist"></tbody></table></div></div>
-      <div class="pkb"><button class="btn pri" id="pOk" type="button" disabled>${onHome?'เลือก':'รับผู้ป่วย'}</button><button class="btn" id="pClose" type="button">ปิด</button></div>
+      <div class="pkb"><button class="btn pri" id="pOk" type="button" disabled>รับผู้ป่วย</button><button class="btn" id="pClose" type="button">ปิด</button></div>
     </div></div>`;
   const list=()=>{const q=$('#pq').value.trim().toLowerCase(),rt=$('#prt').value,ls=$('[name=pls]:checked').value;
     return D.P.map((_,i)=>pt(i)).filter(p=>$('#pg1').checked&&p.status==='active'&&!busy.has(p.i))
     .filter(p=>!q||p.hn.includes(q)||p.name.toLowerCase().includes(q)).filter(p=>!rt||p.right===rt)
     .filter(p=>{if(!ls)return true;const l=lastSess(p.i);if(!l)return true;const d=(new Date(TODAY)-new Date(l))/864e5;return ls==='1'?d>30:ls==='6'?d>182:d>365})
     .sort((a,b)=>(lastSess(b.i)||'').localeCompare(lastSess(a.i)||'')||a.hn.localeCompare(b.hn))};
-  const take=i=>{if(onHome){S.cur=i;save();head();renderHome();return}let u=toBed!=null&&!S.beds[toBed]?toBed:S.beds.findIndex(b=>!b);
+  const take=i=>{let u=toBed!=null&&!S.beds[toBed]?toBed:S.beds.findIndex(b=>!b);
     if(u<0){S.nBeds++;S.beds.push(null);u=S.nBeds-1}
     const last=S.recs.filter(x=>x.pi===i).sort((a,b)=>b.date.localeCompare(a.date))[0]||{};
     S.beds[u]={pi:i,date:TODAY,shift:last.shift||1,tS:'',tE:'',wPre:null,wPost:null,sPre:'',dPre:'',sPost:'',dPost:'',
@@ -324,11 +365,11 @@ function pickPatient(toBed){
     S.cur=i;save();head();renderBeds()};
   const draw=()=>{const L=list();$('#pcnt').textContent=L.length;
     $('#plist').innerHTML=L.map(p=>{const l=lastSess(p.i);const r=S.recs.filter(x=>x.pi===p.i).sort((a,b)=>b.date.localeCompare(a.date))[0];const o=S.pts[p.hn]||{};
-      return `<tr data-i="${p.i}" class="${sel===p.i?'pk':''}"><td>${esc(S.hcode||'-')}</td><td class="num">${p.hn}</td><td class="${green(p.right,p.hn)?'gov':''}">${esc(p.name)}${doneToday.has(p.i)?' <span class="st">ฟอกวันนี้แล้ว</span>':''}</td><td></td><td></td><td class="num">${l?th(l)+' '+(r?.tS||''):''}</td><td class="c num">${r?pad(r.u+1):''}</td><td class="c">${r?r.shift:''}</td><td class="n num">${r?.bfr||''}</td><td class="c">${rtTag(p.right)}</td><td class="num">${o.hs?th(o.hs):'/ /'}</td><td class="num">${o.he?th(o.he):'/ /'}</td></tr>`}).join('')||'<tr><td colspan="12" class="empty">ไม่พบชื่อที่ค้นหา</td></tr>';
+      return `<tr data-i="${p.i}" class="${sel===p.i?'pk':''}"><td>${esc(S.hcode||'-')}</td><td class="num">${p.hn}</td><td class="${green(p.right,p.hn)?'gov':''}">${esc(p.name)}${doneToday.has(p.i)?' <span class="st">ฟอกวันนี้แล้ว</span>':''}</td><td></td><td></td><td class="num">${l?th(l)+' '+(r?.tS||''):''}</td><td class="c num">${r?pad(r.u+1):''}</td><td class="c">${r?r.shift:''}</td><td class="n num">${r?.bfr||''}</td><td class="c">${rtTag(p.right)}</td><td class="num">${o.hs?th(o.hs):'/ /'}</td><td class="num">${o.he?th(o.he):'/ /'}</td></tr>`}).join('')||`<tr><td colspan="12" class="empty">${D.P.length?'ไม่พบชื่อที่ค้นหา':'หน่วยนี้ยังไม่มีผู้ป่วย เพิ่มได้ที่หน้าทะเบียน'}</td></tr>`;
     $$('#plist tr[data-i]').forEach(tr=>{tr.onclick=()=>{sel=+tr.dataset.i;$$('#plist tr').forEach(x=>x.classList.toggle('pk',x===tr));$('#pOk').disabled=false};tr.ondblclick=()=>take(+tr.dataset.i)})};
   $('#pq').oninput=draw;$('#prt').onchange=draw;$('#pg1').onchange=draw;$$('[name=pls]').forEach(r=>r.onchange=draw);
   $('#pq').onkeydown=e=>{if(e.key==='Enter'){const f=$('#plist tr[data-i]');if(f)f.click();$('#pOk').focus()}};
-  $('#pOk').onclick=()=>{if(sel!=null)take(sel)};$('#pClose').onclick=()=>onHome?renderHome():renderBeds();
+  $('#pOk').onclick=()=>{if(sel!=null)take(sel)};$('#pClose').onclick=()=>renderBeds();
   draw();fitRows();$('#pq').focus();
 }
 
@@ -378,12 +419,12 @@ function openForm({bed,recId}){
       <div class="grp"><div class="gh">vascular access</div><div class="gb">${R('va',[['shunt','AVF เส้นจริง (shunt)'],['graft','AVF หลอดเลือดเทียม (graft)'],['perm','perm cath เส้นกึ่งถาวร'],['temp','temp cath เส้นชั่วคราวที่คอ (DLC)']],x.va)}</div></div>
     </div>
     <div class="fpane tOT" data-p="OT">
-      <div class="row" style="align-items:flex-start"><label class="f" style="flex:1;min-width:160px">พยาบาล<input class="in" id="nurse" value="${esc(x.nurse||'')}"></label><label class="f" style="flex:1;min-width:160px">แพทย์<input class="in" id="doc" value="${esc(x.doc||'')}"></label></div>
+      <div class="row" style="align-items:flex-start"><label class="f" style="flex:1;min-width:160px">พยาบาล<input class="in" id="nurse" value="${esc(x.nurse||'')}"></label><label class="f" style="flex:1;min-width:160px">แพทย์<input class="in" id="doc" list="docL" value="${esc(x.doc||'')}"><datalist id="docL">${(S0().docs||[]).filter(d=>d.on!==false).map(d=>`<option value="${esc(d.n)}">`).join('')}</datalist></label></div>
       <label class="f mt2">หมายเหตุ<textarea class="in" id="note">${esc(x.note||'')}</textarea></label>
     </div>
   </div>
   <div style="display:flex;flex-direction:column;gap:10px">
-    <div class="right"><button type="button" class="rbar" id="rBtn" style="background:${rc}" title="กดเพื่อเปลี่ยนสิทธิ์">ใช้สิทธิ์ <span class="rbig" id="rCode">${x.right}</span> <span id="rTxt">${RTS[x.right]}</span><span class="chev">▾</span></button><button type="button" class="acc" id="aBtn" title="กดเพื่อเปลี่ยนบัญชี">บัญชี <span class="rt X" style="background:#555" id="aCode">${x.acc}</span> <span id="aTxt">${ACC[x.acc]||''}</span><span class="chev">▾</span></button></div>
+    <div class="right"><button type="button" class="rbar" id="rBtn" style="--rc:${rc}" title="กดเพื่อเปลี่ยนสิทธิ์">ใช้สิทธิ์ <span class="rbig" id="rCode">${x.right}</span> <span id="rTxt">${RTS[x.right]}</span><span class="chev">▾</span></button><button type="button" class="acc" id="aBtn" title="กดเพื่อเปลี่ยนบัญชี">บัญชี <span class="rt X" style="background:#555" id="aCode">${x.acc}</span> <span id="aTxt">${ACC[x.acc]||''}</span><span class="chev">▾</span></button></div>
     <div class="sendsel"><div class="rad"><label><input type="radio" name="send" value="Y" ${x.send!=='N'?'checked':''}>ส่งได้</label><label><input type="radio" name="send" value="N" ${x.send==='N'?'checked':''}>ยังไม่ส่ง</label></div><button type="button" class="btn" id="fCancel">ยกเลิก</button><button type="button" class="btn pri" id="fSave">บันทึก</button></div>
     ${x.reason&&(x.st==='fix')?`<div class="bad"><b>ไม่ผ่านจากผลตอบรับ:</b> ${esc(x.reason)}</div>`:''}
     <div class="money hd"><div class="mh">HD <span class="muted" style="font-weight:500" id="feeR">อัตรา ${f.fee==null?'ยังไม่ตั้ง':Number(f.fee).toLocaleString()}</span><span class="amt">รวม <span id="mHd" class="num"></span> บาท</span></div>
@@ -398,8 +439,8 @@ function openForm({bed,recId}){
   box.innerHTML=`<div class="fpanel form">${body}</div>`;const ov=box;enterNext(ov);ov.dataset.right=x.right;ov.dataset.acc=x.acc;
       $$('.ftabs button',ov).forEach(b=>b.onclick=()=>{$$('.ftabs button,.fpane',ov).forEach(e=>e.classList.toggle('on',e.dataset.p===b.dataset.p))});
       const drawHct=()=>{const h=$('#hctBox',ov);
-        if(hct){h.className='hct ok';h.innerHTML=`<b>Hct ล่าสุด<br>${th(hct.d)}</b><span class="big num">${hct.v} %</span><button type="button" class="btn" id="hctNew">ทำใหม่</button>`}
-        else{h.className='hct no';h.innerHTML=`<b>ไม่มีบันทึก<br>Hct เดิม</b><button type="button" class="btn" id="hctNew">ทำใหม่</button>`}
+        if(hct){h.className='hct ok';h.innerHTML=`<b>✓ Hct ล่าสุด<br>${th(hct.d)}</b><span class="big num">${hct.v} %</span><button type="button" class="btn" id="hctNew">ทำใหม่</button>`}
+        else{h.className='hct no';h.innerHTML=`<b>⚠ ไม่มีบันทึก<br>Hct เดิม</b><button type="button" class="btn" id="hctNew">ทำใหม่</button>`}
         $('#hctNew',ov).onclick=async()=>{const v=await ask({title:'บันทึก Hct',body:`<div class="row"><label class="f" style="flex:1">Hct (%)<input class="in n num" id="hv" inputmode="decimal" autofocus value="${hct?.v??''}"></label><label class="f" style="flex:1">วันที่เจาะ<input class="in" type="date" id="hd" value="${TODAY}"></label></div><p class="muted mt2">เจาะเดือนละครั้งต้นเดือน ใช้คิดจำนวนเข็มยา</p>`,
           buttons:[{label:'ยกเลิก',value:null,cancel:true},{label:'บันทึก',cls:'pri',value:o=>({v:num($('#hv',o).value),d:$('#hd',o).value}),check:o=>{const n=num($('#hv',o).value);if(n==null||n<5||n>70){$('#hv',o).setCustomValidity('x');$('#hv',o).style.borderColor='var(--danger)';return false}return true}}]});
           if(v){hct=v;drawHct()}}};
@@ -421,9 +462,9 @@ function openForm({bed,recId}){
         const a=mins($('#tS',ov).value),b=mins($('#tE',ov).value);const d=$('#dur',ov);
         $('#dE',ov).value=b!=null?th(x.date):'/ /';
         if(a!=null&&b!=null){const m=b-a;
-          if(m<=0)d.innerHTML='<div class="bad">เวลาจำหน่ายต้องหลังเวลารับ</div>';
-          else if(m<240){d.innerHTML=`<div class="warn"><b>ฟอก ${m/60|0} ชม. ${m%60} นาที ไม่ครบ 4 ชม.</b> ถ้าส่งเบิกจะไม่ผ่าน ยกเว้นฟอกครั้งแรก หรือแพทย์สั่ง off HD ให้ใส่รหัสเหตุผลในช่อง Spec Cond</div>`;$('#specG',ov).classList.add('redf')}
-          else{d.innerHTML=`<span class="muted">ฟอก ${m/60|0} ชม. ${m%60?m%60+' นาที':''}</span>`;$('#specG',ov).classList.remove('redf')}}
+          if(m<=0)d.innerHTML='<div class="bad">✕ เวลาจำหน่ายต้องหลังเวลารับ</div>';
+          else if(m<240){d.innerHTML=`<div class="warn"><b>⚠ ฟอก ${m/60|0} ชม. ${m%60} นาที ไม่ครบ 4 ชม.</b> ถ้าส่งเบิกจะไม่ผ่าน ยกเว้นฟอกครั้งแรก หรือแพทย์สั่ง off HD ให้ใส่รหัสเหตุผลในช่อง Spec Cond</div>`;$('#specG',ov).classList.add('redf')}
+          else{d.innerHTML=`<span class="durok">✓ ฟอก ${m/60|0} ชม. ${m%60?m%60+' นาที':''}</span>`;$('#specG',ov).classList.remove('redf')}}
         else{d.innerHTML='';$('#specG',ov).classList.remove('redf')}};
       $$('[name=claim]',ov).forEach(r=>r.onchange=calc);
       const NXT={tS:'wPre',tE:'wPost'};
@@ -438,7 +479,7 @@ function openForm({bed,recId}){
       const pick=(title,opts,cur)=>ask({title,body:`<div class="pickl">${opts.map(([k,l])=>`<label><input type="radio" name="pk" value="${k}" ${k===cur?'checked':''}><b>${k}</b> ${l}</label>`).join('')}</div>`,
         buttons:[{label:'ยกเลิก',value:null,cancel:true},{label:'เลือก',cls:'pri',value:o=>($('[name=pk]:checked',o)||{}).value||null}]});
       $('#rBtn',ov).onclick=async()=>{const v=await pick('ใช้สิทธิ์',Object.keys(RTN).map(k=>[k,RTN[k]]),x.right);if(!v||v===x.right)return;
-        x.right=v;ov.dataset.right=v;f=fee(v);$('#rBtn',ov).style.background=rcOf(v);$('#rCode',ov).textContent=v;$('#rTxt',ov).textContent=RTS[v];
+        x.right=v;ov.dataset.right=v;f=fee(v);$('#rBtn',ov).style.setProperty('--rc',rcOf(v));$('#rCode',ov).textContent=v;$('#rTxt',ov).textContent=RTS[v];
         const t=f.fee==null?'ยังไม่ตั้ง':Number(f.fee).toLocaleString();$('#feeR',ov).textContent='อัตรา '+t;$('#feeV',ov).textContent=t;drawDrugs();calc()};
       $('#aBtn',ov).onclick=async()=>{const v=await pick('บัญชี',Object.keys(ACC).map(k=>[k,ACC[k]]),x.acc);if(!v)return;
         x.acc=v;ov.dataset.acc=v;$('#aCode',ov).textContent=v;$('#aTxt',ov).textContent=ACC[v]};
@@ -489,7 +530,7 @@ async function saveForm(ov,{bed,recId}){
     x.hct=hv;x.hctD=hdi;if(!S.hct[hn]||S.hct[hn].d<=hdi)S.hct[hn]={v:hv,d:hdi}}
   x.form=true;x.dzItem=x.nd==='Y'?($('#dzItem',ov)?.value||''):'';
   if(isBed&&tE){
-    const rec={...x,id:'n'+(++S.seq),u,right:x.right||pt(x.pi).right,st:send==='Y'?'ready':'draft',recNo:'',reason:''};
+    const rec={...x,hcode:S.hcode,id:'n'+(++S.seq),u,right:x.right||pt(x.pi).right,st:send==='Y'?'ready':'draft',recNo:'',reason:''};
     S.recs.push(rec);S.beds[u]=null;stockUse(rec,'ตัดจากการฟอก');
   }else if(!isBed){
     if(x.st==='fix'||x.st==='resend')x.st=send==='Y'?'resend':'fix';
@@ -650,13 +691,22 @@ function showResult(p){const r=p.result;
 /* ================= หน้าหลัก (ตามโปรแกรมเดิม: ข้อมูลผู้ป่วย ดูอย่างเดียว) ================= */
 function renderHome(){
   const i=S.cur!=null&&D.P[S.cur]?S.cur:null;
-  $('#main').innerHTML=`<div id="topArea" class="toparea"></div><div class="home">${ptBody(i)}</div>`;
-  const root=$('#main .home');ptTabs(root);enterNext(root);
-  if(i==null){$$('[data-pp] input,[data-pp] select,[data-pp] .act',root).forEach(e=>e.disabled=true);return}
+  $('#main').innerHTML=`<div class="home view">${ptBody(i)}</div>`;
+  $$('#main input,#main select,#main button').forEach(e=>e.disabled=true);
+}
+/* ข้อมูลผู้ป่วยในทะเบียน: ดูและแก้ไขได้ (#reg/p) */
+const PT_EDIT=false; /* true = กดชื่อในทะเบียนเพื่อดู/แก้ข้อมูลผู้ป่วยได้ */
+let regPt=null;
+function renderPt(){
+  const i=regPt,p=pt(i);
+  $('#main').innerHTML=`<div class="ptbar"><button class="btn" id="ptBack" type="button">‹ กลับไปทะเบียน</button><span>HN <b class="num">${p.hn}</b></span><b>${esc(p.name)}</b></div><div class="home">${ptBody(i)}</div>`;
+  const root=$('#main .home');ptTabs(root);enterNext(root);setDirty=false;
+  root.oninput=root.onchange=()=>{setDirty=true};
+  $('#ptBack').onclick=async()=>{if(await leaveSet())go('reg')};
   $('#hSave').onclick=async()=>{const v=readPt(root,i);
     if(!v.name){await info('กรอกชื่อ - สกุล','ช่อง ชื่อ - สกุล ต้องไม่ว่าง');$('#fName').focus();return}
-    if(await confirmBox('บันทึก/ปรับปรุง',`บันทึกข้อมูล HN ${pt(i).hn} ${esc(v.name)}?`,'บันทึก')){storePt(i,v);renderHome()}};
-  $$('[data-out]',root).forEach(b=>b.onclick=()=>outPt(i,b.dataset.out));
+    if(await confirmBox('บันทึก/ปรับปรุง',`บันทึกข้อมูล HN ${pt(i).hn} ${esc(v.name)}?`,'บันทึก')){storePt(i,v);renderPt()}};
+  $$('[data-out]',root).forEach(b=>b.onclick=async()=>{if(await leaveSet()){renderPt();outPt(i,b.dataset.out)}});
   $('#rfPull').onclick=()=>info('ดึงข้อมูลส่งต่อ','ยังไม่เปิดใช้ ต้องเชื่อมต่อ สกส. ก่อน');
 }
 function readPt(root,i){const g=id=>($('#'+id,root)?.value||'').trim();const p=pt(i);
@@ -670,8 +720,8 @@ function readPt(root,i){const g=id=>($('#'+id,root)?.value||'').trim();const p=p
 function storePt(i,v){const p=pt(i);const o=S.pts[p.hn]||{};
   const n={...o,...v};if(n.name===D.P[i][1])delete n.name;if(n.right===RT[D.P[i][2]])delete n.right;S.pts[p.hn]=n;save();head()}
 async function outPt(i,kind){const p=pt(i);const o=S.pts[p.hn]||{};
-  if(p.status!=='active'){if(await confirmBox('รับกลับเข้ารักษา',`รับ HN ${p.hn} ${esc(p.name)} กลับเข้ารักษา?`,'รับเข้ารักษา')){S.pts[p.hn]={...o,status:'active'};save();renderHome()}return}
-  if(await confirmBox(kind,`${kind} HN ${p.hn} ${esc(p.name)}?<br><span class="muted">ชื่อจะไม่ขึ้นในรายชื่อเลือกผู้ป่วย ข้อมูลเดิมยังอยู่ในทะเบียน</span>`,kind,true)){S.pts[p.hn]={...o,status:'out',outType:kind,outD:TODAY};save();renderHome()}}
+  if(p.status!=='active'){if(await confirmBox('รับกลับเข้ารักษา',`รับ HN ${p.hn} ${esc(p.name)} กลับเข้ารักษา?`,'รับเข้ารักษา')){S.pts[p.hn]={...o,status:'active'};save();renderPt()}return}
+  if(await confirmBox(kind,`${kind} HN ${p.hn} ${esc(p.name)}?<br><span class="muted">ชื่อจะไม่ขึ้นในรายชื่อเลือกผู้ป่วย ข้อมูลเดิมยังอยู่ในทะเบียน</span>`,kind,true)){S.pts[p.hn]={...o,status:'out',outType:kind,outD:TODAY};save();renderPt()}}
 
 /* ================= ทะเบียน ================= */
 let regTab='reg';
@@ -682,8 +732,8 @@ function renderReg(){
     <div class="row"><label class="f search" style="flex:1">ค้นหาชื่อหรือ HN<input class="in" id="rq" autocomplete="off" placeholder="พิมพ์ชื่อหรือ HN"></label>
       <label class="f" style="width:170px">สิทธิ์<select class="in" id="rr"><option value="">ทุกสิทธิ์</option>${Object.keys(RTN).map(k=>`<option value="${k}">${k} ${RTN[k]}</option>`).join('')}</select></label>
       ${regTab==='ref'?'<button class="btn pri" id="admit" type="button" style="align-self:flex-end">รับเข้ารักษา</button>':'<button class="btn" id="newPt" type="button" style="align-self:flex-end">เพิ่มผู้ป่วยใหม่</button>'}</div>
-    <div class="tw mt2"><table class="g"><thead><tr><th>hreg</th><th>hn</th><th>name</th><th>flag</th><th>T</th><th>last sess</th><th class="c">u</th><th class="c">sh</th><th class="n">BF</th><th class="c">PT</th><th class="n">payrate</th><th>Last Update</th><th>Auth Code</th></tr></thead><tbody id="rl"></tbody></table></div>
-    <p class="muted mt2">${regTab==='reg'?'คนไข้ทั้งหมดของหน่วย รวมคนที่เคยฟอกแล้วย้ายไป · คลิกชื่อเพื่อดูหรือแก้ข้อมูล':'คนไข้ที่จำหน่าย/ส่งต่อ · คนไข้มาใหม่หรือรับส่งต่อที่สิทธิ์ผ่านแล้ว กด รับเข้ารักษา'}</p></div>
+    <div class="tw mt2"><table class="g"><thead><tr><th>hreg</th><th>hn</th><th>name</th><th>flag</th><th>T</th><th>last sess</th><th class="c">u</th><th class="c">sh</th><th class="n">BF</th><th class="c">PT</th><th class="n">payrate</th><th>Last Update</th><th>Auth Code</th></tr></thead><tbody id="rl" class="${PT_EDIT?'':'ro'}"></tbody></table></div>
+    <p class="muted mt2">${regTab==='reg'?'คนไข้ทั้งหมดของหน่วย รวมคนที่เคยฟอกแล้วย้ายไป'+(PT_EDIT?' · คลิกชื่อเพื่อดูหรือแก้ข้อมูล':''):'คนไข้ที่จำหน่าย/ส่งต่อ · คนไข้มาใหม่หรือรับส่งต่อที่สิทธิ์ผ่านแล้ว กด รับเข้ารักษา'}</p></div>
   ${regTab==='ref'?'':`<div class="panel sksbox"><button class="btn pri" id="sks" type="button" style="width:100%">ตรวจ สกส.</button>
     <p class="muted" style="margin:8px 0 0">ปรับปรุงข้อมูลล่าสุด<br><b class="num">${th(S.sks)}</b></p>
     <p class="muted" style="margin:6px 0">ต้องกดทุก 15 วัน คนไข้ที่รับใหม่จึงจะเข้าฐานข้อมูลกลาง</p>
@@ -693,8 +743,8 @@ function renderReg(){
   const draw=()=>{const q=$('#rq').value.trim().toLowerCase(),rr=$('#rr').value;
     const L=D.P.map((_,i)=>pt(i)).filter(p=>(!q||p.hn.includes(q)||p.name.toLowerCase().includes(q))&&(!rr||p.right===rr)&&(regTab==='reg'||p.status!=='active'));
     $('#rl').innerHTML=L.map(p=>{const l=lastSess(p.i);const r=S.recs.filter(x=>x.pi===p.i).sort((a,b)=>b.date.localeCompare(a.date))[0];const f=fee(p.right).fee;const o=S.pts[p.hn]||{};
-      return `<tr data-i="${p.i}" class="${p.status!=='active'?'out':''}"><td>${esc(S.hcode||'-')}</td><td class="num">${p.hn}</td><td class="${green(p.right,p.hn)?'gov':''}">${esc(p.name)}</td><td class="c">${p.status!=='active'?'E':''}</td><td></td><td class="num">${l?th(l)+' '+(r?.tS||''):''}</td><td class="c num">${r?pad(r.u+1):''}</td><td class="c">${r?r.shift:''}</td><td class="n num">${r?.bfr||''}</td><td class="c">${rtTag(p.right)}</td><td class="n num">${f==null?'':f}</td><td class="num">${o.upd?th(o.upd):''}</td><td class="num">${esc(o.auth||'')}</td></tr>`}).join('')||'<tr><td colspan="13" class="empty">ไม่พบชื่อที่ค้นหา</td></tr>';
-    $$('#rl tr[data-i]').forEach(tr=>tr.onclick=()=>ptForm(+tr.dataset.i))};
+      return `<tr data-i="${p.i}" class="${p.status!=='active'?'out':''}"><td>${esc(S.hcode||'-')}</td><td class="num">${p.hn}</td><td class="${green(p.right,p.hn)?'gov':''}">${esc(p.name)}</td><td class="c">${p.status!=='active'?'E':''}</td><td></td><td class="num">${l?th(l)+' '+(r?.tS||''):''}</td><td class="c num">${r?pad(r.u+1):''}</td><td class="c">${r?r.shift:''}</td><td class="n num">${r?.bfr||''}</td><td class="c">${rtTag(p.right)}</td><td class="n num">${f==null?'':f}</td><td class="num">${o.upd?th(o.upd):''}</td><td class="num">${esc(o.auth||'')}</td></tr>`}).join('')||`<tr><td colspan="13" class="empty">${D.P.length?'ไม่พบชื่อที่ค้นหา':'หน่วยนี้ยังไม่มีผู้ป่วยในทะเบียน กด เพิ่มผู้ป่วยใหม่ เพื่อเริ่ม'}</td></tr>`;
+    if(PT_EDIT)$$('#rl tr[data-i]').forEach(tr=>tr.onclick=()=>ptForm(+tr.dataset.i))};
   $('#rq').oninput=draw;$('#rr').onchange=draw;draw();
   if($('#sks'))$('#sks').onclick=async()=>{if(await confirmBox('ตรวจ สกส.','ส่งรายชื่อคนไข้ที่รับใหม่และปรับปรุงข้อมูลสิทธิ์ล่าสุดจาก สกส.','ปรับปรุงข้อมูล')){S.sks=TODAY;save();renderReg()}};
   if($('#admit'))$('#admit').onclick=admit;
@@ -715,7 +765,7 @@ async function admit(){
 /* เพิ่มผู้ป่วยใหม่ที่ไม่อยู่ในระบบเบิก (โปรแกรมเดิม: เพิ่มผู้ป่วยนอกระบบ) */
 async function newPatient(hn0=''){
   const RC={C:'COCD',S:'SOCD',U:'UC',X:'CASH'};
-  const v=await ask({title:'เพิ่มผู้ป่วยใหม่',body:`<p class="muted" style="margin:0 0 8px">ผู้ป่วยที่ยังไม่อยู่ในทะเบียน เช่น จ่ายเอง หรือสิทธิ์อื่นๆ ข้อมูลอื่นกรอกต่อที่หน้าหลัก</p>
+  const v=await ask({title:'เพิ่มผู้ป่วยใหม่',body:`<p class="muted" style="margin:0 0 8px">ผู้ป่วยที่ยังไม่อยู่ในทะเบียน เช่น จ่ายเอง หรือสิทธิ์อื่นๆ</p>
     <label class="f">HN *<input class="in num" id="nH" value="${esc(hn0)}" inputmode="numeric" autofocus></label>
     <label class="f mt2">ชื่อ - สกุล *<input class="in" id="nN"></label>
     <label class="f mt2">เลขประจำตัวประชาชน<input class="in num" id="nC" inputmode="numeric" maxlength="17"></label>
@@ -730,8 +780,8 @@ async function newPatient(hn0=''){
   if(!v)return;
   const row=[v.hn,v.name,RC[v.right],'active'];S.newP=S.newP||[];S.newP.push(row);D.P.push(row);
   S.pts[v.hn]={...(S.pts[v.hn]||{}),name:v.name,right:v.right,cid:v.cid,sex:v.sex,status:'active',addAt:TODAY};save();
-  await info('เพิ่มผู้ป่วยแล้ว',`HN <b>${esc(v.hn)}</b> ${esc(v.name)} สิทธิ์ ${rtTag(v.right)} ${RTN[v.right]}<br>กรอกข้อมูลอื่นต่อที่หน้าหลัก แล้วรับเข้าเตียงได้จาก เลือกผู้ป่วย`);
-  ptForm(D.P.length-1);
+  await info('เพิ่มผู้ป่วยแล้ว',`HN <b>${esc(v.hn)}</b> ${esc(v.name)} สิทธิ์ ${rtTag(v.right)} ${RTN[v.right]}<br>รับเข้าเตียงได้จากปุ่ม เลือกผู้ป่วย ในหน้าบันทึก HD`);
+  if(PT_EDIT)ptForm(D.P.length-1);else{regTab='reg';renderReg()}
 }
 const CM=['วินิจฉัย acute MI หรือ unstable angina','ทำ Coronary angioplasty หรือ CABG','วินิจฉัย Cerebrovascular accident','วินิจฉัย PVD หรือทำ amputation','วินิจฉัย Congestive heart failure','วินิจฉัย hypertension หรือได้รับยารักษา','วินิจฉัยเบาหวาน หรือได้รับการรักษา','วินิจฉัย COPD','วินิจฉัย Asthma','วินิจฉัย Pulmonary tuberculosis','วินิจฉัยมะเร็ง','วินิจฉัย Cirrhosis','การสูบบุหรี่'];
 function ptBody(i){
@@ -786,9 +836,10 @@ function ptBody(i){
     </div>`;
 }
 const ptTabs=root=>$$('#ptT button',root).forEach(b=>b.onclick=()=>{$$('#ptT button',root).forEach(x=>x.classList.toggle('on',x===b));$$('[data-pp]',root).forEach(x=>x.classList.toggle('hide',x.dataset.pp!==b.dataset.p))});
-/* คลิกชื่อในทะเบียน: เปิดที่หน้าหลัก แบบโปรแกรมเดิม */
-function ptForm(i){S.cur=i;save();go('home')}
+/* คลิกชื่อในทะเบียน: เปิดข้อมูลในหน้าทะเบียน */
+function ptForm(i){if(!PT_EDIT)return;regPt=i;go('reg/p')}
 
+/* หน่วยที่เปิดจากลิงก์ QR (S.shared ไม่เป็นจริง) เก็บผลน้ำแยกในเครื่อง ไม่อ่านหรือเขียนฐานข้อมูลกลาง เพราะตารางยังไม่แยกตามหน่วย */
 /* ---------- ระบบน้ำ: เชื่อมฐานข้อมูล Supabase (ตาราง water_daily_logs เท่านั้น) ---------- */
 const SB_URL='https://ssozjyqyhrnqdfdnoimt.supabase.co';
 const SB_KEY="sb_publishable_VbMgzevoOge6tUYnUFh7dQ_tdRyWTxk";
@@ -802,13 +853,15 @@ async function sbFetch(url,opt={}){
 const wPendRead=()=>{try{return JSON.parse(localStorage.getItem('hd2WaterPending'))||{}}catch(e){return {}}};
 const wPendWrite=p=>{if(Object.keys(p).length)localStorage.setItem('hd2WaterPending',JSON.stringify(p));else localStorage.removeItem('hd2WaterPending')};
 const wPendSet=(d,op)=>{const p=wPendRead();p[d]=op;wPendWrite(p)};
-const wPendClear=d=>{const p=wPendRead();delete p[d];wPendWrite(p)};
+const wPendClear=d=>{if(!S.shared)return;const p=wPendRead();delete p[d];wPendWrite(p)};
 const wRow=d=>{const r=S.water[d];return {check_date:d,inspector:r.by,recorded_at:r.at,source_device:r.from==='มือถือ'||r.from==='คอม'?r.from:null,readings:r.v||{}}};
 async function wDbUpsert(d){
+  if(!S.shared)return;
   const res=await sbFetch(SB_WATER+'?on_conflict=check_date',{method:'POST',headers:sbHeaders({'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify(wRow(d))});
   if(!res.ok)throw new Error('HTTP '+res.status);
 }
 async function wDbDelete(d){
+  if(!S.shared)return;
   const res=await sbFetch(SB_WATER+'?check_date=eq.'+encodeURIComponent(d),{method:'DELETE',headers:sbHeaders({'Prefer':'return=minimal'})});
   if(!res.ok)throw new Error('HTTP '+res.status);
 }
@@ -822,11 +875,14 @@ async function wFlushPending(){
 }
 /* โหลดบันทึกระบบน้ำทั้งหมดจากฐานข้อมูล มาใส่ S.water (แท็บอื่นไม่เกี่ยว) */
 async function wDbLoad(){
+  if(!S.shared){wDbMsg=null;return true}
+  const h=S.hcode;
   try{
     const flushed=await wFlushPending();
     const res=await sbFetch(SB_WATER+'?select=check_date,inspector,recorded_at,source_device,readings&order=check_date.asc',{headers:sbHeaders()});
     if(!res.ok)throw new Error('HTTP '+res.status);
-    const rows=await res.json(),pend=wPendRead(),w={};
+    const rows=await res.json();if(S.hcode!==h)return false;
+    const pend=wPendRead(),w={};
     rows.forEach(r=>{w[r.check_date]={by:r.inspector,at:r.recorded_at,from:r.source_device||'',v:r.readings||{}}});
     Object.keys(pend).forEach(d=>{if(pend[d]==='del')delete w[d];else if(S.water[d])w[d]=S.water[d]});
     S.water=w;save();
@@ -944,16 +1000,16 @@ function waterDay(){
       ${bads.length?`<div class="bad mt2"><b>นอกเกณฑ์ ${bads.length} รายการ</b><br>${bads.map(name).join('<br>')}</div>`:'<div class="ok mt2">ทุกค่าอยู่ในเกณฑ์</div>'}
       ${miss.length?`<p class="muted mt2">ยังไม่ได้กรอก ${miss.length} รายการ</p>`:''}`,'ส่ง'))return;
     const keep={};Object.keys(V).forEach(k=>{if(V[k]!=='')keep[k]=V[k]});
-    const d=wDay;S.water[d]={by,at:new Date().toISOString(),from:DEV(),v:keep};localStorage.setItem('hd2By',by);save();
+    const d=wDay;S.water[d]={by,at:new Date().toISOString(),from:DEV(),v:keep,hcode:S.hcode};localStorage.setItem('hd2By:'+S.hcode,by);save();
     const btn=$('#wSend');btn.disabled=true;btn.textContent='กำลังบันทึก…';
-    try{await wDbUpsert(d);wPendClear(d);wDbMsg={cls:'ok',text:'บันทึกขึ้นฐานข้อมูลแล้ว'}}
+    try{await wDbUpsert(d);wPendClear(d);wDbMsg={cls:'ok',text:S.shared?'บันทึกขึ้นฐานข้อมูลแล้ว':'บันทึกแล้ว'}}
     catch(e){wPendSet(d,'put');wDbMsg={cls:'bad',text:'บันทึกไว้ในเครื่องนี้แล้ว แต่ต่อฐานข้อมูลไม่ได้ ระบบจะส่งขึ้นฐานข้อมูลให้เองเมื่อเปิดหน้าระบบน้ำได้อีกครั้ง'}}
     if(wDay===d&&location.hash.slice(1).split('/')[0]==='water'){waterDay();$('#main').scrollTop=0}};
   if($('#wDel'))$('#wDel').onclick=async()=>{
     const d=wDay;
-    if(!await confirmBox('ลบบันทึกระบบน้ำ',`ลบบันทึกระบบน้ำวันที่ ${th(d)} ออกจากฐานข้อมูล? เมื่อลบแล้วจะกู้คืนไม่ได้`,'ลบ',true))return;
+    if(!await confirmBox('ลบบันทึกระบบน้ำ',`ลบบันทึกระบบน้ำวันที่ ${th(d)}${S.shared?' ออกจากฐานข้อมูล':''}? เมื่อลบแล้วจะกู้คืนไม่ได้`,'ลบ',true))return;
     delete S.water[d];save();
-    try{await wDbDelete(d);wPendClear(d);wDbMsg={cls:'ok',text:'ลบบันทึกวันที่ '+th(d)+' จากฐานข้อมูลแล้ว'}}
+    try{await wDbDelete(d);wPendClear(d);wDbMsg={cls:'ok',text:'ลบบันทึกวันที่ '+th(d)+(S.shared?' จากฐานข้อมูล':'')+'แล้ว'}}
     catch(e){wPendSet(d,'del');wDbMsg={cls:'bad',text:'ลบในเครื่องนี้แล้ว แต่ต่อฐานข้อมูลไม่ได้ ระบบจะลบจากฐานข้อมูลให้เองเมื่อเปิดหน้าระบบน้ำได้อีกครั้ง'}}
     wDay=null;waterPick();$('#main').scrollTop=0};
   draw();
@@ -1035,27 +1091,202 @@ function waterMon(){
   $$('.wmon [data-d]').forEach(c=>c.onclick=()=>{if(c.dataset.d>TODAY)return;wDay=c.dataset.d;wTab='day';renderWater()});
 }
 
+/* ================= ตั้งค่า: ข้อมูลหน่วย (A–S) · แพทย์และยา · อัตราเบิก · สำรองข้อมูล ================= */
+/* ชนิดช่อง: t ข้อความ, n ตัวเลข, d วันที่, yn มี/ไม่มี, c ติ๊ก, h รหัสหน่วย, a ข้อความยาว  · ตัวที่ 4 = รายการซ้ำได้ (คน/เครื่อง) */
+const DRF=[['ชื่อ-สกุล','t'],['เลขที่ใบประกอบวิชาชีพ','t'],['อายุรแพทย์โรคไต','c'],['กุมารแพทย์โรคไต','c'],['แพทย์ประกาศนียบัตรไตเทียม','c'],['แพทย์สาขาอื่น','c'],['รายละเอียดสาขาอื่น','t']];
+const NRF=[['ชื่อ-สกุล','t'],['เลขที่ใบประกอบวิชาชีพ','t'],['พยาบาลผู้เชี่ยวชาญไตเทียม','c'],['พยาบาลอบรมไตเทียม','c'],['พยาบาลวิชาชีพ','c']];
+const T=l=>l.split('|').map(x=>{const m=/^(.*):(\w+)$/.exec(x);return m?[m[1],m[2]]:[x,'t']});
+const USEC=[
+ ['A','ข้อมูลทั่วไปของหน่วยไตเทียม',T('รหัสหน่วยบริการ (HCode) *:h|ชื่อหน่วยไตเทียม|ชื่อสถานพยาบาล|วันที่ปรับปรุงข้อมูลล่าสุด:d|อาคาร|ชั้น|ห้อง|โทรศัพท์|e-mail')],
+ ['B','ประเภทการขอรับรอง',T('ประเภทการขอรับรอง (ใส่ได้มากกว่า 1):a|วันที่สิ้นอายุการรับรอง:d|วันที่เริ่มดำเนินการ:d')],
+ ['C','ผู้บริหารและผู้ประสานงาน',T('แพทย์หัวหน้าหน่วยไตเทียม|แพทย์ที่ปรึกษาหัวหน้าหน่วยไตเทียม|พยาบาลหัวหน้าหน่วยไตเทียม|TRT coordinator|ผู้ประสานงานกับ ตรต.|โทรศัพท์ผู้ประสานงาน|e-mail หน่วยงาน')],
+ ['D','รูปแบบการดำเนินงาน',T('ผู้ดำเนินการ|ชื่อบริษัท/หน่วยงานผู้ดำเนินการ')],
+ ['E','ข้อมูลสถานพยาบาล',T('ที่อยู่:a|สังกัด|ระบุสังกัด (กรมอื่น / กระทรวงอื่น / อื่น ๆ)')],
+ ['F','ศักยภาพสถานพยาบาล',T('แผนกผู้ป่วยใน:yn|จำนวนเตียงทั้งหมด:n|จำนวนเตียง ICU:n|โรงพยาบาลรับส่งต่อกรณีฉุกเฉิน')],
+ ['G','วันและเวลาเปิดทำการ',T('จันทร์|อังคาร|พุธ|พฤหัสบดี|ศุกร์|เสาร์|อาทิตย์')],
+ ['H','ประเภทการรักษา',T('ประเภทการรักษา (ใส่ได้มากกว่า 1):a|ระบุการรักษาอื่น ๆ')],
+ ['I','บุคลากรของสถานพยาบาล',T('แพทย์ full time (คน):n|อายุรแพทย์โรคไต (คน):n|กุมารแพทย์โรคไต (คน):n|แพทย์ประกาศนียบัตรไตเทียม (คน):n')],
+ ['J','แพทย์ Full time',[],DRF],
+ ['K','แพทย์ Part time',[],DRF],
+ ['L','แพทย์ที่ปรึกษา',[],[['ชื่อ-สกุล','t'],['อายุรแพทย์โรคไต','c'],['กุมารแพทย์โรคไต','c']]],
+ ['M','พยาบาล Full time',[],NRF],
+ ['N','พยาบาล Part time',[],NRF],
+ ['O','บุคลากรต่อรอบ',T('พยาบาลผู้เชี่ยวชาญไตเทียม (คน/รอบ):n|พยาบาลอบรมไตเทียม (คน/รอบ):n|พยาบาลวิชาชีพ (คน/รอบ):n|ผู้ช่วยพยาบาล/ผู้ช่วยเหลือคนไข้ (คน/รอบ):n|ธุรการ/คนงาน (คน/รอบ):n|จำนวนผู้ป่วย ESRD ต่อพยาบาลไตเทียม:n|จำนวนผู้ป่วย ESRD ต่อผู้ช่วย:n')],
+ ['P','ผู้ช่วยพยาบาล/ผู้ช่วยเหลือคนไข้',[],[['ชื่อ-สกุล','t'],['ตำแหน่ง','t'],['หมายเหตุ','t']]],
+ ['Q','พื้นที่หน่วยไตเทียม',T('ความกว้างทั้งหมด (ม.):n|ความยาวทั้งหมด (ม.):n|พื้นที่รวม (ตร.ม.):n|ความกว้างพื้นที่ฟอกเลือด (ม.):n|ความยาวพื้นที่ฟอกเลือด (ม.):n|พื้นที่ฟอกเลือด (ตร.ม.):n|จำนวนหัวจ่ายน้ำ:n')],
+ ['R','เครื่องไตเทียม',T('จำนวนเครื่องทั้งหมด:n|จำนวนเครื่องที่ใช้งาน:n|จำนวนตำแหน่งที่สามารถฟอกเลือดได้:n'),T('บริษัทผู้ผลิต|รุ่น|รหัสเครื่อง|ปีที่ซื้อ/เช่า|Endotoxin retentive filter:yn|สัญญาบำรุงรักษา:yn|วันสิ้นสุดสัญญา:d')],
+ ['S','ระบบผลิตน้ำบริสุทธิ์',T('บริษัทผู้ติดตั้ง|วันที่ติดตั้ง:d|บริษัทผู้ดูแลระบบปัจจุบัน|วันสิ้นสุดสัญญา:d|แหล่งน้ำดิบ|ระบุแหล่งน้ำอื่น ๆ|Chlorination unit:yn|Antiscalant:yn|Softener:yn|Activated carbon 2 ถัง:yn|ระบบ (ใส่ได้มากกว่า 1):a|จำนวน loop:n|จำนวนหัวจ่ายในห้องฟอกเลือด:n|จำนวนหัวจ่ายที่ต่อกับเครื่อง:n|จำนวนอ่างล้างตัวกรอง:n|จำนวนอ่างเตรียมตัวกรอง:n|จำนวนเครื่องล้างตัวกรองอัตโนมัติ:n|ต่อท่อน้ำออกนอกหน่วย เช่น ICU:yn|ระบบผลิตน้ำยาไตเทียมเข้มข้น:yn|ใช้ตัวกรองซ้ำ:yn|น้ำยาที่ใช้|ระบุน้ำยาอื่น ๆ|การเตรียม dialysate part|ระบบบำบัดน้ำเสีย:yn|รายละเอียดระบบ:a')]];
+let setDirty=false,setTab='unit',setSec='A';
+async function leaveSet(){if(!setDirty)return true;
+  const ok=await ask({title:'ยังไม่ได้บันทึก',body:'ข้อมูลที่แก้ในหน้านี้ยังไม่ได้บันทึก ถ้าออกตอนนี้ที่แก้ไว้จะหายไป',buttons:[{label:'กลับไปแก้ต่อ',value:false,cancel:true},{label:'ทิ้งการแก้ไข',cls:'red',value:true}]});
+  if(ok)setDirty=false;return !!ok}
+const SETT={unit:'ข้อมูลหน่วย',docs:'แพทย์และยา',rate:'อัตราเบิก',pkg:'แพ็คเกจ',backup:'สำรองข้อมูล'};
+function renderSet(t){
+  if(SETT[t])setTab=t;
+  $('#main').innerHTML=`<div class="tabs stabs">${Object.entries(SETT).map(([k,l])=>`<button type="button" data-st="${k}" class="${k===setTab?'on':''}">${l}</button>`).join('')}</div><div class="sheet"><div class="uline"><span>หน่วยที่ใช้งานอยู่ HCode</span><b class="num">${esc(S.hcode||'-')}</b><span>${esc(S.hcodeName||'')}</span></div><div id="setB"></div></div>`;
+  $$('[data-st]').forEach(b=>b.onclick=async()=>{if(b.dataset.st!==setTab&&await leaveSet()){setTab=b.dataset.st;renderSet()}});
+  setDirty=false;({unit:setUnit,docs:setDocs,rate:setRate,pkg:setPkg,backup:setBackup})[setTab]();
+}
+const saved=m=>{const e=$('#setMsg');if(e)e.innerHTML=`<span class="durok">✓ ${m}</span>`};
+function setUnit(){
+  S0().unit=S0().unit||{};const sec=USEC.find(x=>x[0]===setSec)||USEC[0],[id,ttl,fs,rf]=sec;
+  const cur=JSON.parse(JSON.stringify(S0().unit[id]||{}));cur.list=cur.list||[];
+  const fld=([l,ty],v,k)=>{const at=`data-f="${esc(k)}"`,e=esc(v??'');
+    if(ty==='c')return `<label class="chk uc"><input type="checkbox" ${at} ${v==='✓'?'checked':''}>${esc(l)}</label>`;
+    const i=ty==='yn'?`<select class="in" ${at}><option value=""></option>${['มี','ไม่มี'].map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('')}</select>`
+      :ty==='a'?`<textarea class="in" ${at}>${e}</textarea>`
+      :ty==='d'?`<input class="in" type="date" ${at} value="${e}">`
+      :ty==='h'?`<input class="in num" id="uH" value="${esc(S.hcode||'')}" inputmode="numeric" maxlength="5" placeholder="ตัวเลข 5 หลัก">`
+      :`<input class="in ${ty==='n'?'num':''}" ${at} value="${e}" ${ty==='n'?'inputmode="decimal"':''}>`;
+    return `<label class="f ${ty==='a'?'wide':''}">${esc(l)}${i}</label>`};
+  const filled=x=>{const u=S0().unit[x[0]]||{};return (x[0]==='A'&&S.hcode)||Object.entries(u).some(([k,v])=>k==='list'?v.length:v)};
+  const draw=()=>{$('#setB').innerHTML=`<div class="sgrid">
+    <nav class="snav" aria-label="หัวข้อ A–S">${USEC.map(x=>`<button type="button" data-us="${x[0]}" class="${x[0]===id?'on':''}"><b>${x[0]}</b><span>${esc(x[1])}</span>${filled(x)?'<i title="กรอกแล้ว">✓</i>':''}</button>`).join('')}</nav>
+    <label class="f ssel">หัวข้อ<select class="in" id="uSel">${USEC.map(x=>`<option value="${x[0]}" ${x[0]===id?'selected':''}>${x[0]} ${esc(x[1])}</option>`).join('')}</select></label>
+    <form class="scard" id="uF" novalidate><h3>${id} · ${esc(ttl)}</h3>
+      ${fs.length?`<div class="sfld">${fs.map(f=>fld(f,cur[f[0]],f[0])).join('')}</div>`:''}
+      ${rf?`${cur.list.map((r,i)=>`<div class="srep"><div class="srh"><b>${id==='R'?'เครื่องที่':'คนที่'} ${i+1}</b><button type="button" class="btn sm redo" data-ux="${i}">ลบ</button></div><div class="sfld">${rf.map(f=>fld(f,r[f[0]],i+'|'+f[0])).join('')}</div></div>`).join('')||'<p class="muted">ยังไม่มีรายการ</p>'}<button type="button" class="btn" id="uAdd">+ เพิ่ม${id==='R'?'เครื่อง':'คน'}</button>`:''}
+      <div class="sbar"><span id="setMsg" role="status"></span><button type="submit" class="btn pri">บันทึก</button></div></form></div>`;
+    const F=$('#uF');enterNext(F);
+    const read=()=>{$$('[data-f]',F).forEach(e=>{const v=e.type==='checkbox'?(e.checked?'✓':''):e.value.trim();const m=/^(\d+)\|(.*)$/.exec(e.dataset.f);if(m)cur.list[+m[1]][m[2]]=v;else cur[e.dataset.f]=v})};
+    F.oninput=()=>{setDirty=true;$('#setMsg').textContent=''};F.onchange=F.oninput;
+    if(rf){$('#uAdd').onclick=()=>{read();cur.list.push({});setDirty=true;draw();const a=$$('.srep');$('input',a[a.length-1]).focus()};
+      $$('[data-ux]',F).forEach(b=>b.onclick=async()=>{read();if(await confirmBox('ลบรายการ',`ลบรายการที่ ${+b.dataset.ux+1} ออกจากหัวข้อ ${esc(ttl)}? กดบันทึกแล้วจะกู้คืนไม่ได้`,'ลบรายการ',true)){cur.list.splice(+b.dataset.ux,1);setDirty=true;draw()}})}
+    const sw=async k=>{if(await leaveSet()){setSec=k;setUnit()}else $('#uSel').value=id};
+    $$('[data-us]').forEach(b=>b.onclick=()=>b.dataset.us!==id&&sw(b.dataset.us));$('#uSel').onchange=e=>sw(e.target.value);
+    F.onsubmit=async e=>{e.preventDefault();read();
+      if(id==='A'){const h=$('#uH').value.trim();
+        if(!/^\d{5}$/.test(h)){await info('ยังบันทึกไม่ได้','HCode ต้องเป็นตัวเลข 5 หลัก');$('#uH').focus();return}
+        if(S.hcode&&h!==S.hcode){
+          /* เปลี่ยนรหัส = เปิดข้อมูลของหน่วยนั้น ข้อมูลหน่วยเดิมยังอยู่ */
+          const has=!!(localStorage.getItem(unitKey(h))||localStorage.getItem('hd2'));
+          if(!await confirmBox('เปลี่ยนหน่วย',`เปลี่ยนจาก <b class="num">${esc(S.hcode)}</b> ไปใช้หน่วย <b class="num">${esc(h)}</b>?<br>${has?'จะแสดงข้อมูลของหน่วยนั้นที่มีในเครื่องนี้':'หน่วยนี้ยังไม่มีข้อมูลในเครื่อง จะเริ่มจากว่าง'}<br><span class="muted">ข้อมูลของหน่วยเดิมยังอยู่ ใส่รหัสเดิมเพื่อกลับมาได้ · ที่แก้ค้างไว้ในหน้านี้จะไม่ถูกบันทึก</span>`,'เปลี่ยนหน่วย'))return;
+          useUnit(h);setDirty=false;head();renderSet();saved('เปลี่ยนหน่วยแล้ว');return}
+        S.hcodeName=S0().name=cur['ชื่อหน่วยไตเทียม']||''}
+      cur.list=cur.list.filter(r=>Object.values(r).some(Boolean));if(!rf)delete cur.list;
+      S0().unit[id]=cur;save();setDirty=false;head();renderSet();saved('บันทึกแล้ว')};
+  };
+  if(id==='A'&&S.hcodeName)cur['ชื่อหน่วยไตเทียม']=S.hcodeName;
+  draw();
+}
+function setDocs(q=''){
+  S0().docs=S0().docs||[];
+  const L=S0().docs.map((d,i)=>({...d,i})).filter(d=>!q||(d.n+' '+(d.lic||'')).includes(q));
+  $('#setB').innerHTML=`<div class="stwo"><div class="scard"><h3>แพทย์</h3>
+      <div class="row"><input class="in search" id="dQ" placeholder="ค้นหาชื่อแพทย์หรือเลข ว." value="${esc(q)}" aria-label="ค้นหาแพทย์"><button type="button" class="btn" id="dAdd">+ เพิ่มแพทย์</button></div>
+      <div class="tw mt"><table class="g"><thead><tr><th>ชื่อ-สกุล</th><th>เลข ว.</th><th>สถานะ</th></tr></thead><tbody>${L.map(d=>`<tr data-d="${d.i}"><td style="white-space:normal">${esc(d.n)}</td><td class="num">${esc(d.lic||'-')}</td><td>${d.on===false?'<span class="sx0">✕ ไม่ใช้งาน</span>':'<span class="sxok">✓ ใช้งาน</span>'}</td></tr>`).join('')||`<tr><td colspan="3" class="empty">${q?'ไม่พบชื่อที่ค้นหา':'ยังไม่มีรายชื่อ'}</td></tr>`}</tbody></table></div>
+      <p class="muted mt2">กดที่ชื่อเพื่อแก้ไข · ชื่อที่ใช้งานจะขึ้นให้เลือกในช่องแพทย์ของฟอร์มการฟอก</p></div>
+    <div class="scard"><h3>ยา EPO</h3><div class="tw"><table class="g"><thead><tr><th>ชื่อยา</th><th class="n">คงเหลือ</th></tr></thead><tbody>${S.stock.items.filter(i=>i.kind==='esa').map(i=>`<tr data-goto><td>${esc(i.nm)}</td><td class="n num">${qOf(i)} ${esc(i.unit)}</td></tr>`).join('')}</tbody></table></div><button type="button" class="btn mt" id="toStk">ไปที่สต็อก</button></div></div>`;
+  $('#dQ').oninput=e=>{const v=e.target.value;setDocs(v.trim()===q?q:v);const n=$('#dQ');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
+  $('#toStk').onclick=()=>go('stock');$('[data-goto]')&&($('[data-goto]').onclick=()=>go('stock'));
+  const edit=async i=>{const d=i==null?{n:'',lic:''}:S0().docs[i];
+    const v=await ask({title:i==null?'เพิ่มแพทย์':'แก้ไขแพทย์',body:`<label class="f">ชื่อ-สกุล *<input class="in" id="eN" value="${esc(d.n)}" autofocus></label><label class="f mt2">เลข ว.<input class="in num" id="eL" value="${esc(d.lic||'')}" inputmode="numeric"></label><label class="chk mt"><input type="checkbox" id="eO" ${d.on===false?'':'checked'}>ใช้งานอยู่</label><div id="eE" class="mt2"></div>`,
+      onOpen:o=>enterNext(o),
+      buttons:[...(i==null?[]:[{label:'ลบแพทย์',cls:'redo',value:'del'}]),{label:'ยกเลิก',value:null,cancel:true},{label:'บันทึก',cls:'pri',check:o=>{const n=$('#eN',o).value.trim(),l=$('#eL',o).value.trim();const m=!n?'กรอกชื่อแพทย์':l&&!/^\d{3,6}$/.test(l)?'เลข ว. เป็นตัวเลข 3–6 หลัก':'';$('#eE',o).innerHTML=m?`<div class="bad">${m}</div>`:'';return !m},
+        value:o=>({n:$('#eN',o).value.trim(),lic:$('#eL',o).value.trim(),on:$('#eO',o).checked})}]});
+    if(!v)return;if(v==='del'){if(!await confirmBox('ลบแพทย์',`ลบ <b>${esc(d.n)}</b> ออกจากรายชื่อแพทย์? ลบแล้วกู้คืนไม่ได้`,'ลบแพทย์',true))return;S0().docs.splice(i,1)}
+    else if(i==null)S0().docs.push(v);else S0().docs[i]=v;
+    save();setDocs(q)};
+  $('#dAdd').onclick=()=>edit(null);$$('[data-d]',$('#setB')).forEach(r=>r.onclick=()=>edit(+r.dataset.d));
+}
+function setRate(){
+  const s=v=>v==null?'':v;
+  $('#setB').innerHTML=`<form class="scard snar" id="rF" novalidate><h3>อัตราเบิกแยกตามสิทธิ์</h3><p class="muted" style="margin:0 0 12px">เว้นว่าง = ยังไม่ได้ตั้ง ระบบจะไม่คิดยอดของสิทธิ์นั้น · ใส่ 0 = ไม่เก็บ</p>
+    <div class="rrow rh"><span>สิทธิ์</span><span>ค่าฟอก (บาท/ครั้ง)</span><span>ค่ายา (บาท/เข็ม)</span></div>
+    ${Object.keys(RTN).map(k=>`<div class="rrow"><span>${rtTag(k)} ${RTN[k]}</span><input class="in n num" data-r="${k}|fee" value="${s(FEE[k].fee)}" inputmode="decimal" placeholder="ยังไม่ตั้ง" aria-label="ค่าฟอก ${RTN[k]}"><input class="in n num" data-r="${k}|drug" value="${s(FEE[k].drug)}" inputmode="decimal" placeholder="ยังไม่ตั้ง" aria-label="ค่ายา ${RTN[k]}"></div>`).join('')}
+    <div class="sbar"><span id="setMsg" role="status"></span><button type="submit" class="btn pri">บันทึก</button></div></form>`;
+  const F=$('#rF');enterNext(F);F.oninput=()=>{setDirty=true;$('#setMsg').textContent=''};
+  F.onsubmit=async e=>{e.preventDefault();const o={};let bad=null;
+    $$('[data-r]',F).forEach(i=>{const [k,f]=i.dataset.r.split('|');const t=i.value.trim().replace(/,/g,'');const n=t===''?null:num(t);const er=t!==''&&(n==null||n<0||!/^[\d๐-๙.]+$/.test(t));i.style.borderColor=er?'var(--danger)':'';if(er)bad=bad||i;(o[k]=o[k]||{})[f]=n});
+    if(bad){await info('ยังบันทึกไม่ได้','อัตราเบิกต้องเป็นตัวเลข 0 ขึ้นไป');bad.focus();return}
+    if(!await confirmBox('บันทึกอัตราเบิก','ยอดเบิกในฟอร์มและรายงานจะคิดด้วยอัตราใหม่','บันทึก'))return;
+    S0().fee=o;applyFee();save();setDirty=false;setRate();saved('บันทึกแล้ว')};
+}
+/* แพ็คเกจ: แต่ละหน่วยเลือกและต่ออายุเอง เก็บแยกตาม HCode ใน S.units[hcode].pkg={t,cyc,from,to,auto}
+   ยังไม่มีราคา ยังไม่ผูกกับการชำระเงิน และยังไม่ปิดเมนูตามแพ็คเกจ */
+const PKGS=[
+ {id:'p1',n:'เริ่มต้น',cases:300,f:['บันทึก HD และตารางเตียง','ทะเบียนผู้ป่วย','บันทึกรวม และการรับส่งข้อมูล']},
+ {id:'p2',n:'มาตรฐาน',cases:800,f:['ทุกอย่างในแพ็คเกจเริ่มต้น','สต็อกยาและเวชภัณฑ์','ระบบน้ำ พร้อมกราฟ']},
+ {id:'p3',n:'เต็มรูปแบบ',cases:0,f:['ทุกอย่างในแพ็คเกจมาตรฐาน','ไม่จำกัดจำนวนเคส']}];
+let pkCyc='m';
+const cycT=c=>c==='y'?'รายปี':'รายเดือน';
+const addCyc=(d,c)=>{const [y,m,k]=d.split('-').map(Number);const t=new Date(y,m-1+(c==='y'?12:1),1);const z=new Date(t.getFullYear(),t.getMonth()+1,0).getDate();t.setDate(Math.min(k,z));return iso(t)};
+function setPkg(){
+  const u=S0(),P=u.pkg;
+  if(P&&P.auto&&P.to<TODAY){while(P.to<TODAY)P.to=addCyc(P.to,P.cyc);save()}
+  const end=P&&P.to<TODAY,cur=P&&PKGS.find(x=>x.id===P.t);
+  const used=S.recs.filter(r=>r.hcode===S.hcode&&r.date.slice(0,7)===TODAY.slice(0,7)).length;
+  const lim=cur?.cases;
+  $('#setB').innerHTML=`<div class="scard pkcur"><div><span class="muted">แพ็คเกจของหน่วยนี้</span><h3>${cur?esc(cur.n):'ยังไม่ได้เลือกแพ็คเกจ'}</h3>${!cur?'<span class="durok">✓ ใช้ได้ทุกเมนูตามปกติ ไม่ต้องเลือกแพ็คเกจก่อน</span>':end?'<span class="bad">✕ หมดอายุแล้ว</span> <span class="muted">ยังใช้ได้ทุกเมนูตามปกติ</span>':'<span class="durok">✓ ใช้งานอยู่</span>'}</div>
+    ${cur?`<dl><div><dt>รอบ</dt><dd>${cycT(P.cyc)}</dd></div><div><dt>เริ่มใช้</dt><dd class="num">${th(P.from)}</dd></div><div><dt>${end?'หมดอายุเมื่อ':P.auto?'ต่ออายุครั้งถัดไป':'ใช้ได้ถึง'}</dt><dd class="num">${th(P.to)}</dd></div><div><dt>เคสเดือนนี้</dt><dd class="num">${used}${lim?' / '+lim:' (ไม่จำกัด)'}</dd></div></dl>
+    <div class="pkact"><button type="button" class="btn" id="pkR">ต่ออายุ</button>${end?'':`<button type="button" class="btn" id="pkA">${P.auto?'ปิดต่ออายุอัตโนมัติ':'เปิดต่ออายุอัตโนมัติ'}</button>`}</div>`:''}</div>
+    <div class="pkhd"><h3>เลือกแพ็คเกจ</h3><div class="rad" role="radiogroup" aria-label="รอบการใช้งาน">${['m','y'].map(c=>`<label><input type="radio" name="pkC" value="${c}" ${pkCyc===c?'checked':''}>${cycT(c)}</label>`).join('')}</div></div>
+    <div class="pkg3">${PKGS.map(x=>{const me=cur&&cur.id===x.id&&!end,same=me&&P.cyc===pkCyc;return `<div class="scard pkc ${me?'me':''}"><h3>${x.n}</h3><p class="pkn2"><b class="num">${x.cases||'ไม่จำกัด'}</b> ${x.cases?'เคส/เดือน':'เคส'}</p><ul>${x.f.map(t=>`<li>${t}</li>`).join('')}</ul><button type="button" class="btn ${same?'':'pri'}" data-pk="${x.id}" ${same?'disabled':''}>${same?'✓ ใช้แพ็คเกจนี้อยู่':me?'เปลี่ยนเป็น'+cycT(pkCyc):cur&&!end?'เปลี่ยนเป็นแพ็คเกจนี้':'เลือกแพ็คเกจนี้'}</button></div>`}).join('')}</div>
+    <p class="muted mt2">ตอนนี้ทุกหน่วยใช้ได้ทุกเมนูไม่ว่าจะเลือกแพ็คเกจหรือไม่ · ยังไม่กำหนดราคา และยังไม่มีการเรียกเก็บเงินในระบบ</p><span id="setMsg" role="status"></span>`;
+  const done=m=>{save();setPkg();saved(m)};
+  $$('[name=pkC]').forEach(r=>r.onchange=()=>{pkCyc=r.value;setPkg();$(`[name=pkC][value=${pkCyc}]`).focus()});
+  $$('[data-pk]').forEach(b=>b.onclick=async()=>{const x=PKGS.find(k=>k.id===b.dataset.pk),c=pkCyc,to=addCyc(TODAY,c),ch=cur&&!end;
+    if(!await confirmBox(ch?'เปลี่ยนแพ็คเกจ':'เลือกแพ็คเกจ',`<b>${x.n}</b> ${cycT(c)}<br>เริ่มใช้ ${th(TODAY)} · ต่ออายุอัตโนมัติ ${th(to)}`,ch?'เปลี่ยนแพ็คเกจ':'เลือกแพ็คเกจ'))return;
+    u.pkg={t:x.id,cyc:c,from:TODAY,to,auto:true};done(ch?'เปลี่ยนแพ็คเกจแล้ว':'เลือกแพ็คเกจแล้ว')});
+  if(!cur)return;
+  $('#pkR').onclick=async()=>{const to=addCyc(end?TODAY:P.to,P.cyc);
+    if(!await confirmBox('ต่ออายุแพ็คเกจ',`<b>${cur.n}</b> ต่ออีก ${P.cyc==='y'?'1 ปี':'1 เดือน'}<br>ใช้ได้ถึง ${th(to)}`,'ต่ออายุ'))return;
+    if(end)P.from=TODAY;P.to=to;done('ต่ออายุแล้ว')};
+  if($('#pkA'))$('#pkA').onclick=async()=>{if(P.auto&&!await confirmBox('ปิดต่ออายุอัตโนมัติ',`แพ็คเกจใช้ได้ถึง ${th(P.to)} แล้วจะหมดอายุ กลับมาต่ออายุเองได้ทุกเมื่อ`,'ปิดต่ออายุ'))return;
+    P.auto=!P.auto;done(P.auto?'เปิดต่ออายุอัตโนมัติแล้ว':'ปิดต่ออายุอัตโนมัติแล้ว')};
+}
+function setBackup(){
+  $('#setB').innerHTML=`<div class="stwo"><div class="scard"><h3>ดาวน์โหลดการตั้งค่า</h3><p>ไฟล์มีข้อมูลหน่วย (A–S) แพทย์ และอัตราเบิก เก็บสำเนาไว้นอกเครื่องด้วย เช่น แฟลชไดรฟ์</p><div class="warn">⚠ ไฟล์นี้เก็บเฉพาะการตั้งค่า ไม่มีรายการฟอก ทะเบียนผู้ป่วย สต็อก และระบบน้ำ</div><button type="button" class="btn mt" id="bD">ดาวน์โหลด</button></div>
+    <div class="scard"><h3>กู้คืนจากไฟล์</h3><p>เลือกไฟล์ที่ดาวน์โหลดจากหน้านี้ ระบบจะถามยืนยันก่อนใส่แทนค่าปัจจุบัน</p><input type="file" id="bF" accept=".json,application/json" hidden><button type="button" class="btn" id="bP">เลือกไฟล์</button><div id="setMsg" class="mt2" role="status"></div></div></div>`;
+  $('#bD').onclick=()=>{const b=new Blob([JSON.stringify({type:'hd2-settings',at:new Date().toISOString(),hcode:S.hcode,hcodeName:S.hcodeName||'',unit:S0().unit||{},docs:S0().docs||[],fee:S0().fee||null},null,1)],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='HD-settings-'+TODAY+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+  $('#bP').onclick=()=>$('#bF').click();
+  $('#bF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;let o=null;try{o=JSON.parse(await f.text())}catch(x){}
+    const num0=v=>v===null||(typeof v==='number'&&v>=0);
+    const ok=o&&o.type==='hd2-settings'&&o.unit&&typeof o.unit==='object'&&Array.isArray(o.docs)&&(!o.fee||Object.keys(FEE0).every(k=>o.fee[k]&&num0(o.fee[k].fee)&&num0(o.fee[k].drug)));
+    if(!ok){await info('เปิดไฟล์ไม่ได้','ไฟล์นี้ไม่ใช่ไฟล์การตั้งค่าที่ดาวน์โหลดจากหน้านี้');return}
+    if(!await confirmBox('กู้คืนการตั้งค่า',`ใส่ให้หน่วย <b class="num">${esc(S.hcode)}</b> จากไฟล์ของ HCode <b class="num">${esc(o.hcode||'-')}</b> · ข้อมูลหน่วย ${Object.keys(o.unit).length} หัวข้อ · แพทย์ ${o.docs.length} คน<br>ค่าปัจจุบันในเครื่องนี้จะถูกแทนที่`,'กู้คืน',true))return;
+    S.hcodeName=S0().name=String(o.hcodeName||'');S0().unit=o.unit;S0().docs=o.docs.filter(d=>d&&typeof d.n==='string');S0().fee=o.fee||undefined;applyFee();save();head();renderSet();saved('กู้คืนแล้ว')};
+}
+
 /* ================= สต็อก ================= */
 const qOf=it=>it.lots.reduce((a,l)=>a+l.q,0);
+/* พร้อมใช้ = ล็อตที่ทราบวันหมดอายุและยังไม่หมดอายุ · ใกล้หมดอายุ = เหลือไม่เกิน EXPN วัน */
+const EXPN=90;
+const stkInfo=it=>{const L=it.lots.filter(l=>l.q>0);const good=L.filter(l=>l.exp&&l.exp>=TODAY).sort((a,b)=>a.exp.localeCompare(b.exp));
+  const sum=a=>a.reduce((x,l)=>x+l.q,0);const ready=sum(good),expired=sum(L.filter(l=>l.exp&&l.exp<TODAY)),unk=sum(L.filter(l=>!l.exp));
+  const nx=L.filter(l=>l.exp).sort((a,b)=>a.exp.localeCompare(b.exp))[0];
+  const left=nx?Math.round((new Date(nx.exp)-new Date(TODAY))/864e5):null;
+  const st=ready<=0?['no','✕','หมด']:ready<=it.min?['lo','⚠','ใกล้หมด ควรสั่งซื้อ']:['ok','✓','เพียงพอ'];
+  const ex=!L.length?['na','–','ไม่มีของ']:!nx?['lo','⚠','ไม่ทราบวันหมดอายุ']:left<0?['no','✕','มีของหมดอายุ']:left<=EXPN?['lo','⚠',`ใกล้หมดอายุ เหลือ ${left} วัน`]:['ok','✓','ไม่ใกล้หมดอายุ'];
+  return {ready,expired,unk,nx,st,ex}};
+const stkTag=([c,i,t])=>`<span class="sk ${c}"><span aria-hidden="true">${i}</span> ${t}</span>`;
 function renderStock(){
-  const its=S.stock.items;const low=its.filter(i=>qOf(i)<=i.min);
+  const its=S.stock.items;
   const lastCount=S.stock.log.find(l=>l.type==='นับสต็อก');
   $('#main').innerHTML=`<div class="stk">
-    ${low.length?`<div class="bad"><b>ใกล้หมด ${low.length} รายการ:</b> ${low.map(i=>esc(i.nm)).join(', ')}</div>`:''}
-    ${lastCount?`<div class="ok">นับล่าสุด ${fmtAt(lastCount.at)} โดย ${esc(lastCount.by)} จาก${lastCount.from} · ${lastCount.lines.length} รายการ</div>`:''}
+    ${lastCount?`<div class="ok">✓ นับล่าสุด ${fmtAt(lastCount.at)} โดย ${esc(lastCount.by)} จาก${lastCount.from} · ${lastCount.lines.length} รายการ</div>`:''}
     <div class="actions"><button class="btn pri" id="sCount" type="button">นับสต็อก</button><button class="btn" id="sIn" type="button">รับของเข้า</button><button class="btn" id="sOut" type="button">เบิกออก</button></div>
-    <div>${its.map(i=>{const q=qOf(i);const nx=i.lots.filter(l=>l.q>0).sort((a,b)=>a.exp.localeCompare(b.exp))[0];
+    <div><table class="stt"><thead><tr><th>รายการ</th><th>พร้อมใช้</th><th>จุดสั่งซื้อ</th><th>สถานะสต็อก</th><th>หมดอายุเร็วสุด</th><th>สถานะอายุสินค้า</th></tr></thead><tbody>
+    ${its.map(i=>{const k=stkInfo(i);
       const cut=i.kind==='esa'?'ตัดตามที่บวกยาในฟอร์มการฟอก':i.kind==='dz'?'ตัดเมื่อ new dialyzer = Y':num(i.use)?`ตัดต่อการฟอก ${i.use} ${i.unit}`:'ไม่ตัดอัตโนมัติ';
-      return `<div class="sitem ${q<=i.min?'low':''} mt2" data-it="${i.id}" title="กดเพื่อแก้จุดสั่งซื้อ / การตัดต่อการฟอก"><div><div class="nm">${esc(i.nm)}</div><div class="meta">${cut}</div><div class="meta">จุดสั่งซื้อ ${i.min} ${i.unit}${nx?` · ล็อตใช้ก่อน ${esc(nx.lot)} หมดอายุ ${th(nx.exp)}`:''}</div>${q<=i.min?'<div class="lowt">ใกล้หมด ควรสั่งซื้อ</div>':''}</div><div class="q">${q}<div class="meta" style="font-weight:400">${i.unit}</div></div></div>`}).join('')}</div>
+      const more=[k.expired&&`หมดอายุ ${k.expired}`,k.unk&&`ไม่ทราบวันหมดอายุ ${k.unk}`].filter(Boolean).join(' · ');
+      return `<tr data-it="${i.id}"><td><button type="button" class="stn">${esc(i.nm)}</button><small>${cut}</small></td>
+        <td data-l="พร้อมใช้"><div><b class="num">${k.ready}</b><small>${esc(i.unit)}${more?'<br>'+more:''}</small></div></td>
+        <td data-l="จุดสั่งซื้อ"><span class="num">${i.min}</span></td><td data-l="สถานะสต็อก">${stkTag(k.st)}</td>
+        <td data-l="หมดอายุเร็วสุด"><div>${k.nx?`<span class="num">${th(k.nx.exp)}</span><small>${esc(k.nx.lot)}</small>`:'–'}</div></td><td data-l="สถานะอายุสินค้า">${stkTag(k.ex)}</td></tr>`}).join('')}</tbody></table>
+      <p class="muted mt2" style="margin-bottom:0">พร้อมใช้ = ยอดที่ยังไม่หมดอายุและทราบวันหมดอายุ · ใกล้หมดอายุ = เหลือไม่เกิน ${EXPN} วัน · กดชื่อสินค้าเพื่อดูล็อตและตั้งค่าจุดสั่งซื้อ</p></div>
     <div><h3 style="font-size:16px;margin:6px 0">ความเคลื่อนไหวล่าสุด</h3>
       <div class="tw"><table class="g"><thead><tr><th>เวลา</th><th>ประเภท</th><th>รายการ</th><th>โดย</th><th>จากเครื่อง</th></tr></thead><tbody>
       ${S.stock.log.slice(0,30).map(l=>`<tr style="cursor:default"><td class="num">${fmtAt(l.at)}</td><td>${esc(l.type)}</td><td style="white-space:normal">${l.lines.map(x=>{const it=its.find(i=>i.id===x.id);return esc(it?.nm||x.id)+' '+(x.after!=null?x.before+' → '+x.after:(x.q>0?'+':'')+x.q)}).join(', ')}</td><td>${esc(l.by)}</td><td>${l.from}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">ยังไม่มีรายการ</td></tr>'}
       </tbody></table></div></div></div>`;
   $('#sCount').onclick=countStock;$('#sIn').onclick=()=>moveStock(1);$('#sOut').onclick=()=>moveStock(-1);
-  $$('.sitem[data-it]').forEach(el=>el.onclick=()=>editItem(el.dataset.it));
+  $$('.stt [data-it]').forEach(el=>el.onclick=()=>editItem(el.dataset.it));
 }
 async function editItem(id){const it=S.stock.items.find(i=>i.id===id);if(!it)return;const auto=it.kind==='esa'||it.kind==='dz';
-  const v=await ask({title:it.nm,body:`<label class="f">จุดสั่งซื้อ (${esc(it.unit)})<input class="in num" id="eMin" inputmode="numeric" value="${it.min}" autofocus></label>
+  const lots=it.lots.filter(l=>l.q>0).sort((a,b)=>(a.exp||'9').localeCompare(b.exp||'9'));
+  const v=await ask({title:it.nm,body:`<table class="g" style="margin-bottom:12px"><thead><tr><th>ล็อต</th><th class="c">หมดอายุ</th><th class="n">คงเหลือ</th></tr></thead><tbody>${lots.map(l=>`<tr style="cursor:default"><td>${esc(l.lot||'ไม่ระบุ')}</td><td class="c num">${l.exp?th(l.exp)+(l.exp<TODAY?' <span class="sk no">✕ หมดอายุ</span>':''):'ไม่ทราบ'}</td><td class="n num">${l.q} ${esc(it.unit)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">ยังไม่มีของ</td></tr>'}</tbody></table>
+    <label class="f">จุดสั่งซื้อ (${esc(it.unit)})<input class="in num" id="eMin" inputmode="numeric" value="${it.min}" autofocus></label>
     <label class="f mt2">ใช้ต่อการฟอก 1 ครั้ง (${esc(it.unit)})<input class="in num" id="eUse" inputmode="decimal" value="${auto?'':num(it.use)||0}" ${auto?'disabled':''}></label>
     <p class="muted mt2" style="margin-bottom:0">${it.kind==='esa'?'ยาตัดตามจำนวนที่บวกยาในฟอร์มการฟอก':it.kind==='dz'?'ตัวกรองตัดเมื่อเลือก new dialyzer = Y และเลือกตัวกรองนี้':'ใส่ 0 ถ้าไม่ต้องการให้ตัดอัตโนมัติ ระบบตัดตอนบันทึกเวลาจำหน่าย'}</p>`,
     onOpen:o=>enterNext(o),
@@ -1073,10 +1304,10 @@ async function countStock(){
     onOpen:o=>{enterNext(o);$$('[data-m],[data-p]',o).forEach(b=>b.onclick=()=>{const id=b.dataset.m||b.dataset.p;const x=$('[data-c="'+id+'"]',o);x.value=Math.max(0,(parseInt(x.value)||0)+(b.dataset.m?-1:1))})}});
   if(!v)return;
   const lines=[];its.forEach(i=>{const before=qOf(i),after=v.c[i.id];if(after!==before){lines.push({id:i.id,before,after});
-    const diff=after-before;if(diff>0)i.lots.sort((a,b)=>b.exp.localeCompare(a.exp))[0].q+=diff;else{let left=-diff;i.lots.sort((a,b)=>a.exp.localeCompare(b.exp)).forEach(l=>{const t=Math.min(l.q,left);l.q-=t;left-=t})}}});
+    const diff=after-before;if(diff>0){if(!i.lots.length)i.lots.push({lot:'',exp:'',q:0});i.lots.sort((a,b)=>b.exp.localeCompare(a.exp))[0].q+=diff}else{let left=-diff;i.lots.sort((a,b)=>a.exp.localeCompare(b.exp)).forEach(l=>{const t=Math.min(l.q,left);l.q-=t;left-=t})}}});
   const diffN=lines.length;
   if(!await confirmBox('ส่งผลนับไปที่คอม',diffN?`ยอดต่างจากระบบ <b>${diffN}</b> รายการ<br>${lines.map(l=>esc(its.find(i=>i.id===l.id).nm)+': '+l.before+' → '+l.after).join('<br>')}`:'ยอดตรงกับระบบทุกรายการ','ส่ง')){S=load();return}
-  localStorage.setItem('hd2By',v.by);
+  localStorage.setItem('hd2By:'+S.hcode,v.by);
   S.stock.log.unshift({at:new Date().toISOString(),type:'นับสต็อก',lines:lines.length?lines:its.map(i=>({id:i.id,before:qOf(i),after:qOf(i)})),by:v.by,from:DEV()});
   save();renderStock();
 }
@@ -1095,12 +1326,14 @@ async function moveStock(sign){
   const it=its.find(i=>i.id===v.id);
   if(sign>0){const l=it.lots.find(x=>x.lot===v.lot);if(l)l.q+=v.q;else it.lots.push({lot:v.lot,exp:v.exp,q:v.q})}
   else{let left=v.q;it.lots.sort((a,b)=>a.exp.localeCompare(b.exp)).forEach(l=>{const t=Math.min(l.q,left);l.q-=t;left-=t})}
-  localStorage.setItem('hd2By',v.by);
+  localStorage.setItem('hd2By:'+S.hcode,v.by);
   S.stock.log.unshift({at:new Date().toISOString(),type:sign>0?'รับเข้า'+(v.lot?' ล็อต '+v.lot:''):'เบิกออก ('+v.why+')',lines:[{id:v.id,q:sign*v.q}],by:v.by,from:DEV()});
   save();renderStock();
 }
 
 /* ข้อมูลจากเครื่องอื่นในเบราว์เซอร์เดียวกัน (แท็บอื่น) อัปเดตทันที */
-addEventListener('storage',e=>{if(e.key===KEY){S=load();addNewP();if(!$('.ov'))route()}});
+addEventListener('storage',e=>{if(e.key===KEY){S=load();addNewP();applyFee();if(!$('.ov')&&!setDirty)route()}});
 route();
+if(QRH){if(PREV!==QRH.h&&!location.hash.startsWith('#water'))info('สแกน QR Code แล้ว',`HCode <b>${esc(QRH.h)}</b>${S.hcodeName?' · '+esc(S.hcodeName):''}`)}
+else needHcode();
 })();
