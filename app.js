@@ -40,11 +40,24 @@ const QRH=(()=>{const q=new URLSearchParams(location.search);const h=(q.get('hco
   if(q.has('hcode')||q.has('name')){const u=new URL(location.href);u.searchParams.delete('hcode');u.searchParams.delete('name');history.replaceState(null,'',u.pathname+u.search+u.hash)}
   return /^\d{5}$/.test(h)?{h,n}:null})();
 /* ข้อมูลแยกตามหน่วย: หน่วยละชุดใน localStorage "hd2:<HCode>" (hd2Unit = หน่วยที่ใช้งานล่าสุด)
-   ยังไม่มี HCode ใช้ "hd2" ชั่วคราว ข้อมูลชุดเดิมก่อนแยกหน่วยย้ายไปเป็นของ HCode ที่ใช้อยู่ */
+   ยังไม่มี HCode ใช้ "hd2" ชั่วคราว ข้อมูลชุดเดิมก่อนแยกหน่วยย้ายไปเป็นของ HCode ที่ใช้อยู่
+   บันทึกระบบน้ำไม่ย้ายตาม: ของโหมดยังไม่ระบุรหัสอยู่ที่ "hd2" / shared ของแต่ละหน่วยอยู่ที่รหัสนั้นเท่านั้น */
 const unitKey=h=>h?'hd2:'+h:'hd2';
+const waterScope=h=>/^\d{5}$/.test(h||'')?h:'shared';
+const waterOwn=(water,h)=>{
+  const scope=waterScope(h),out={};
+  Object.entries(water||{}).forEach(([d,r])=>{
+    if(!r||typeof r!=='object')return;
+    const rh=r.hcode||'';
+    if(scope==='shared'){if(!rh||rh==='shared')out[d]=r}
+    else if(rh!=='shared'&&(!rh||rh===scope))out[d]=r});
+  return out};
+const keepSharedWater=water=>{
+  const n=seed();n.shared=true;n.water=waterOwn(water,'');n.waterPushed=true;
+  localStorage.setItem('hd2',JSON.stringify(n))};
 const PREV=(()=>{let o=null;try{o=JSON.parse(localStorage.getItem('hd2'))}catch(e){}
   const h=o&&/^\d{5}$/.test(o.hcode||'')?o.hcode:'';
-  if(h&&!localStorage.getItem(unitKey(h))){if(o.base===undefined)o.base=true;o.shared=true;localStorage.setItem(unitKey(h),JSON.stringify(o));
+  if(h&&!localStorage.getItem(unitKey(h))){if(o.base===undefined)o.base=true;o.shared=true;o.water=waterOwn(o.water,h);localStorage.setItem(unitKey(h),JSON.stringify(o));
     const mv=(a,b)=>{const v=localStorage.getItem(a);if(v!=null){localStorage.setItem(b,v);localStorage.removeItem(a)}};
     mv('hd2By','hd2By:'+h);
     localStorage.removeItem('hd2');if(!localStorage.getItem('hd2Unit'))localStorage.setItem('hd2Unit',h)}
@@ -68,7 +81,8 @@ function seed(){
 const USE0={bl:1,nd:1};
 const fixStock=v=>{(v.stock?.items||[]).forEach(i=>{if(i.use===undefined)i.use=USE0[i.id]??0;if(!i.kind)i.kind=i.id==='esa'?'esa':/^dz/.test(i.id)?'dz':''})};
 function load(){let old=null;try{old=JSON.parse(localStorage.getItem(KEY))}catch(e){}
-  if(old&&old.v===2){fixStock(old);old.water=old.water||{};old.card=old.card||{};old.staff=old.staff||STAFF0.slice();if(old.base===undefined)old.base=true;return old}
+  if(old&&old.v===2){fixStock(old);old.water=old.water||{};old.card=old.card||{};old.staff=old.staff||STAFF0.slice();if(old.base===undefined)old.base=true;
+    old.water=waterOwn(old.water,KEY==='hd2'?(old.hcode||''):KEY.slice(4));return old}
   /* ข้อมูลรุ่นก่อน (v1) มีรายการฟอกตั้งต้น: เริ่มใหม่ว่าง เก็บไว้แค่ HCode และรายชื่อบุคลากร */
   const n=seed();fixStock(n);if(old){n.base=true;n.hcode=old.hcode||'';if(old.staff)n.staff=old.staff}return n}
 function save(){localStorage.setItem(KEY,JSON.stringify(S))}
@@ -89,19 +103,20 @@ const fee=r=>FEE[r]||FEE.X;
 const S0=()=>{const k=S.hcode||'-';S.units=S.units||{};return S.units[k]=S.units[k]||{name:S.hcodeName||'',unit:{},docs:[]}};
 const FEE0=JSON.parse(JSON.stringify(FEE));
 const applyFee=()=>Object.keys(FEE0).forEach(k=>Object.assign(FEE[k],FEE0[k],(S0().fee||{})[k]||{}));
-/* ข้อมูลที่กรอกไว้ก่อนใส่รหัส ย้ายมาเป็นของหน่วย h ให้ครบ */
+/* ข้อมูลที่กรอกไว้ก่อนใส่รหัส ย้ายมาเป็นของหน่วย h ยกเว้นบันทึกระบบน้ำ ซึ่งอยู่คนละชุดตาม HCode */
 const ownBy=h=>{
   if(S.units&&S.units['-']){S.units[h]=S.units[h]||S.units['-'];delete S.units['-']}
-  S.recs.forEach(r=>{if(!r.hcode)r.hcode=h});Object.values(S.water||{}).forEach(r=>{if(r&&!r.hcode)r.hcode=h});
+  S.recs.forEach(r=>{if(!r.hcode)r.hcode=h});
   const by=localStorage.getItem('hd2By:');if(by!=null){localStorage.setItem('hd2By:'+h,by);localStorage.removeItem('hd2By:')}};
-/* สลับไปใช้ข้อมูลของหน่วย h (ยังไม่เคยใช้ในเครื่องนี้ = เริ่มว่าง) */
+/* สลับไปใช้ข้อมูลของหน่วย h (ยังไม่เคยใช้ในเครื่องนี้ = เริ่มว่าง) ระบบน้ำเริ่มว่างถ้าหน่วยนี้ยังไม่มีของตัวเอง */
 const useUnit=(h,nm)=>{
   if(S.hcode!==h){save();
-    /* "hd2" = ข้อมูลในเครื่องที่ยังไม่มีเจ้าของ: เป็นของ HCode แรกที่กรอกเอง (ไม่ใช่จาก QR) */
-    if(!localStorage.getItem(unitKey(h))&&h!==(QRH&&QRH.h)&&localStorage.getItem('hd2')){KEY='hd2';S=load();localStorage.removeItem('hd2');S.shared=true;
-      ownBy(h)}
+    /* "hd2" = ข้อมูลในเครื่องที่ยังไม่มีเจ้าของ: ย้ายให้ HCode แรกที่กรอกเอง (ไม่ใช่จาก QR) แต่ไม่ย้ายบันทึกระบบน้ำ */
+    if(!S.hcode&&!localStorage.getItem(unitKey(h))&&h!==(QRH&&QRH.h)&&localStorage.getItem('hd2')){KEY='hd2';S=load();
+      const sharedWater=waterOwn(S.water,'');S.water={};S.waterPushed=true;S.shared=true;
+      ownBy(h);keepSharedWater(sharedWater)}
     else{KEY=unitKey(h);S=load()}
-    S.cur=null;KEY=unitKey(h);S.hcode=h;addNewP()}
+    S.cur=null;KEY=unitKey(h);S.hcode=h;S.water=waterOwn(S.water,h);addNewP()}
   localStorage.setItem('hd2Unit',h);
   const u=S0();if(nm&&!u.name)u.name=nm;S.hcodeName=u.name||'';applyFee();save()};
 if(S.unit||S.docs||S.fee){const u=S0();if(S.unit)u.unit=S.unit;if(S.docs)u.docs=S.docs;if(S.fee)u.fee=S.fee;delete S.unit;delete S.docs;delete S.fee}
@@ -877,24 +892,28 @@ async function wFlushPending(){
   const h=wH(),p=wPendRead();let sent=0;
   for(const d of Object.keys(p)){
     if(wH()!==h)break;
-    try{if(p[d]==='del')await wDbDelete(d);else if(S.water[d])await wDbUpsert(d);if(wH()===h)wPendClear(d);sent++}catch(e){}
+    try{if(p[d]==='del')await wDbDelete(d);else if(S.water[d]&&waterOwn({[d]:S.water[d]},S.hcode)[d])await wDbUpsert(d);if(wH()===h)wPendClear(d);sent++}catch(e){}
   }
   return sent;
 }
-/* โหลดบันทึกระบบน้ำของหน่วยนี้จากฐานข้อมูล มาใส่ S.water */
+/* โหลดบันทึกระบบน้ำของหน่วยนี้จากฐานข้อมูล มาใส่ S.water ห้ามส่งขึ้นรายการที่ไม่ได้สร้างในหน่วยนี้ */
 async function wDbLoad(){
   const h=S.hcode,hk=wH();
   try{
+    S.water=waterOwn(S.water,h);
     const local={...(S.water||{})};
-    if(!S.waterPushed){Object.keys(local).forEach(d=>{if(local[d]&&!wPendRead()[d])wPendSet(d,'put')});S.waterPushed=true;save()}
+    if(!S.waterPushed){Object.keys(local).forEach(d=>{
+      const r=local[d],rh=r&&(r.hcode||'');
+      const mine=hk==='shared'?(!rh||rh==='shared'):rh===hk;
+      if(r&&mine&&!wPendRead()[d])wPendSet(d,'put')});S.waterPushed=true;save()}
     const flushed=await wFlushPending();
     const res=await sbFetch(SB_WATER+'?hcode=eq.'+encodeURIComponent(hk)+'&select=check_date,inspector,recorded_at,source_device,readings&order=check_date.asc',{headers:sbHeaders()});
     if(!res.ok)throw new Error('HTTP '+res.status);
     const rows=await res.json();if(S.hcode!==h)return false;
     const pend=wPendRead(),w={};
     rows.forEach(r=>{w[r.check_date]={by:r.inspector,at:r.recorded_at,from:r.source_device||'',v:r.readings||{},hcode:hk}});
-    Object.keys(pend).forEach(d=>{if(pend[d]==='del')delete w[d];else if(S.water[d])w[d]=S.water[d]});
-    S.water=w;save();
+    Object.keys(pend).forEach(d=>{if(pend[d]==='del')delete w[d];else if(S.water[d]&&waterOwn({[d]:S.water[d]},h)[d])w[d]=S.water[d]});
+    S.water=waterOwn(w,h);save();
     const left=Object.keys(wPendRead()).length;
     wDbMsg=left?{cls:'bad',text:'ต่อฐานข้อมูลได้ แต่ยังมี '+left+' รายการที่บันทึกไว้ในเครื่องนี้และยังไม่ได้ขึ้นฐานข้อมูล'}:flushed?{cls:'ok',text:'ส่งรายการที่ค้างในเครื่องขึ้นฐานข้อมูลแล้ว '+flushed+' รายการ'}:null;
     return true;
@@ -1214,7 +1233,7 @@ function waterDay(){
       ${bads.length?`<div class="bad mt2"><b>นอกเกณฑ์ ${bads.length} รายการ</b><br>${bads.map(name).join('<br>')}</div>`:'<div class="ok mt2">ทุกค่าอยู่ในเกณฑ์</div>'}
       ${miss.length?`<p class="muted mt2">ยังไม่ได้กรอก ${miss.length} รายการ</p>`:''}`,'ส่ง'))return;
     const keep={};Object.keys(V).forEach(k=>{if(V[k]!=='')keep[k]=V[k]});
-    const d=wDay;S.water[d]={by,at:new Date().toISOString(),from:DEV(),v:keep,hcode:S.hcode};localStorage.setItem('hd2By:'+S.hcode,by);save();
+    const d=wDay;S.water[d]={by,at:new Date().toISOString(),from:DEV(),v:keep,hcode:wH()};localStorage.setItem('hd2By:'+S.hcode,by);save();
     const btn=$('#wSend');btn.disabled=true;btn.textContent='กำลังบันทึก…';
     try{await wDbUpsert(d);wPendClear(d);wDbMsg={cls:'ok',text:'บันทึกขึ้นฐานข้อมูลแล้ว'}}
     catch(e){wPendSet(d,'put');wDbMsg={cls:'bad',text:'บันทึกไว้ในเครื่องนี้แล้ว แต่ต่อฐานข้อมูลไม่ได้ ระบบจะส่งขึ้นฐานข้อมูลให้เองเมื่อเปิดหน้าระบบน้ำได้อีกครั้ง'}}
@@ -1346,7 +1365,7 @@ function renderSet(t){
     if(!/^\d{5}$/.test(h)){await info('ยังเปิดหน่วยไม่ได้','HCode ต้องเป็นตัวเลข 5 หลัก');$('#swH').focus();return}
     if(h===S.hcode){saved('ใช้หน่วยนี้อยู่แล้ว');return}
     if(!await leaveSet())return;
-    const has=!!(localStorage.getItem(unitKey(h))||localStorage.getItem('hd2'));
+    const has=!!localStorage.getItem(unitKey(h));
     if(S.hcode||has){if(!await confirmBox('เปลี่ยนหน่วย',`เปลี่ยนจาก <b class="num">${esc(S.hcode||'ยังไม่ระบุรหัส')}</b> ไปใช้หน่วย <b class="num">${esc(h)}</b>?<br>${has?'จะแสดงข้อมูลของหน่วยนั้นที่มีในเครื่องนี้':'หน่วยนี้ยังไม่มีข้อมูลในเครื่อง จะเริ่มจากว่าง'}<br><span class="muted">ข้อมูลของหน่วยเดิมยังอยู่ ใส่รหัสเดิมเพื่อกลับมาได้</span>`,'เปลี่ยนหน่วย'))return}
     useUnit(h);wDay=null;wDbMsg=null;await unitPull();head();renderSet();saved('เปลี่ยนหน่วยแล้ว')};
   if($('#swQ'))$('#swQ').onclick=async()=>{if(await leaveSet()){setTab='qr';renderSet()}};
@@ -1384,7 +1403,7 @@ function setUnit(){
         if(!/^\d{5}$/.test(h)){await info('ยังบันทึกไม่ได้','HCode ต้องเป็นตัวเลข 5 หลัก');$('#uH').focus();return}
         if(h!==S.hcode&&(S.hcode||localStorage.getItem(unitKey(h)))){
           /* เปลี่ยนรหัส = เปิดข้อมูลของหน่วยนั้น ข้อมูลหน่วยเดิมยังอยู่ */
-          const has=!!(localStorage.getItem(unitKey(h))||localStorage.getItem('hd2'));
+          const has=!!localStorage.getItem(unitKey(h));
           if(!await confirmBox('เปลี่ยนหน่วย',`เปลี่ยนจาก <b class="num">${esc(S.hcode||'ยังไม่ระบุรหัส')}</b> ไปใช้หน่วย <b class="num">${esc(h)}</b>?<br>${has?'จะแสดงข้อมูลของหน่วยนั้นที่มีในเครื่องนี้':'หน่วยนี้ยังไม่มีข้อมูลในเครื่อง จะเริ่มจากว่าง'}<br><span class="muted">ข้อมูลของหน่วยเดิมยังอยู่ ใส่รหัสเดิมเพื่อกลับมาได้ · ที่แก้ค้างไว้ในหน้านี้จะไม่ถูกบันทึก</span>`,'เปลี่ยนหน่วย'))return;
           useUnit(h);setDirty=false;wDay=null;wDbMsg=null;await unitPull();head();renderSet();saved('เปลี่ยนหน่วยแล้ว');return}
         if(!S.hcode)useUnit(h);
@@ -1495,7 +1514,8 @@ async function restoreAll(o){
   const n={...d,hcode:h,base:false,reg:1,newP:P,cur:null,shared:c&&c.v===2?!!c.shared:!!d.shared};
   try{localStorage.setItem(k,JSON.stringify(n))}catch(x){await info('กู้คืนไม่ได้','พื้นที่เก็บข้อมูลของเบราว์เซอร์ไม่พอ ข้อมูลเดิมยังอยู่ครบ');return}
   if(h)localStorage.setItem('hd2Unit',h);
-  KEY=k;S=load();if(h)ownBy(h);addNewP();S.hcodeName=S0().name||'';applyFee();save();head();renderSet();saved('กู้คืนแล้ว');unitPush().catch(()=>{})}
+  KEY=k;S=load();if(h){ownBy(h);Object.values(S.water||{}).forEach(r=>{if(r&&!r.hcode)r.hcode=h});S.water=waterOwn(S.water,h)}
+  addNewP();S.hcodeName=S0().name||'';applyFee();save();head();renderSet();saved('กู้คืนแล้ว');unitPush().catch(()=>{})}
 /* ไฟล์สำรอง: ข้อมูลทั้งหมดของหน่วยที่เปิดอยู่ (S ทั้งชุด + ทะเบียน P ตามลำดับเดิม เพราะรายการฟอกอ้างผู้ป่วยด้วยลำดับ) */
 const bkCount=(d,P)=>`ผู้ป่วย ${P.length} คน · รายการฟอก ${d.recs.length} · ระบบน้ำ ${Object.keys(d.water||{}).length} วัน · สต็อก ${(d.stock?.items||[]).length} รายการ`;
 function setBackup(){
