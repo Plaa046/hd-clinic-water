@@ -34,7 +34,7 @@ const DRUGS=['Hemax 4000 ui'];
 const STAFF0=['พยาบาล A','พยาบาล B','พยาบาล C','ผู้ช่วยพยาบาล A','ผู้ช่วยพยาบาล B','เจ้าหน้าที่ระบบน้ำ A'];
 /* ---------- state ---------- */
 /* QR ของหน่วย: ลิงก์เว็บ + ?hcode=รหัส 5 หลัก (&name=ชื่อหน่วย) สแกนแล้วใส่ใน HCode และใช้ข้อมูลหน่วยของรหัสนั้น (แก้ได้ใน config)
-   ข้อมูลอื่นไม่เปลี่ยน เมื่อต่อฐานข้อมูลจริง ให้แนบ S.hcode ไปกับทุกบันทึก ข้อมูลจึงเป็นของหน่วยนั้น */
+   ระบบน้ำและข้อมูลหน่วยซิงก์กับ Supabase ตาม HCode ทุกหน่วย รวมหน่วยที่เปิดจาก QR */
 const QRH=(()=>{const q=new URLSearchParams(location.search);const h=(q.get('hcode')||'').replace(/\D/g,'');
   const n=(q.get('name')||'').trim().slice(0,60);
   if(q.has('hcode')||q.has('name')){const u=new URL(location.href);u.searchParams.delete('hcode');u.searchParams.delete('name');history.replaceState(null,'',u.pathname+u.search+u.hash)}
@@ -97,7 +97,7 @@ const ownBy=h=>{
 /* สลับไปใช้ข้อมูลของหน่วย h (ยังไม่เคยใช้ในเครื่องนี้ = เริ่มว่าง) */
 const useUnit=(h,nm)=>{
   if(S.hcode!==h){save();
-    /* "hd2" = ข้อมูลในเครื่องที่ยังไม่มีเจ้าของ: เป็นของ HCode แรกที่กรอกเอง (ไม่ใช่จาก QR) และใช้ฐานข้อมูลน้ำกลาง (shared) */
+    /* "hd2" = ข้อมูลในเครื่องที่ยังไม่มีเจ้าของ: เป็นของ HCode แรกที่กรอกเอง (ไม่ใช่จาก QR) */
     if(!localStorage.getItem(unitKey(h))&&h!==(QRH&&QRH.h)&&localStorage.getItem('hd2')){KEY='hd2';S=load();localStorage.removeItem('hd2');S.shared=true;
       ownBy(h)}
     else{KEY=unitKey(h);S=load()}
@@ -841,52 +841,58 @@ const ptTabs=root=>$$('#ptT button',root).forEach(b=>b.onclick=()=>{$$('#ptT but
 /* คลิกชื่อในทะเบียน: เปิดข้อมูลในหน้าทะเบียน */
 function ptForm(i){if(!PT_EDIT)return;regPt=i;go('reg/p')}
 
-/* หน่วยที่เปิดจากลิงก์ QR (S.shared ไม่เป็นจริง) เก็บผลน้ำแยกในเครื่อง ไม่อ่านหรือเขียนฐานข้อมูลกลาง เพราะตารางยังไม่แยกตามหน่วย */
-/* ---------- ระบบน้ำ: เชื่อมฐานข้อมูล Supabase (ตาราง water_daily_logs เท่านั้น) ---------- */
+/* ---------- ระบบน้ำ + ข้อมูลหน่วย: เชื่อม Supabase ตาม HCode ---------- */
 const SB_URL='https://ssozjyqyhrnqdfdnoimt.supabase.co';
 const SB_KEY="sb_publishable_VbMgzevoOge6tUYnUFh7dQ_tdRyWTxk";
 window.HD2_WATERDB=true;
 const SB_WATER=SB_URL+'/rest/v1/water_daily_logs';
+const SB_UNITS=SB_URL+'/rest/v1/clinic_units';
 const sbHeaders=extra=>({'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,...(extra||{})});
 let wDbMsg=null; /* {cls:'ok'|'bad', text} ข้อความสถานะฐานข้อมูลบนหน้าระบบน้ำ */
 async function sbFetch(url,opt={}){
   const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),15000);
   try{return await fetch(url,{...opt,signal:ctl.signal})}finally{clearTimeout(tm)}
 }
-const wPendRead=()=>{try{return JSON.parse(localStorage.getItem('hd2WaterPending'))||{}}catch(e){return {}}};
-const wPendWrite=p=>{if(Object.keys(p).length)localStorage.setItem('hd2WaterPending',JSON.stringify(p));else localStorage.removeItem('hd2WaterPending')};
+/* ไม่มี HCode ใช้รหัส shared ของฐานข้อมูลกลาง หน่วยที่มีรหัส 5 หลักใช้รหัสนั้น */
+const wH=()=>/^\d{5}$/.test(S.hcode||'')?S.hcode:'shared';
+const unitH=()=>/^\d{5}$/.test(S.hcode||'')?S.hcode:'';
+(()=>{const old=localStorage.getItem('hd2WaterPending');
+  if(old){if(!localStorage.getItem('hd2WaterPending:shared'))localStorage.setItem('hd2WaterPending:shared',old);localStorage.removeItem('hd2WaterPending')}})();
+const wPendKey=()=>'hd2WaterPending:'+wH();
+const wPendRead=()=>{try{return JSON.parse(localStorage.getItem(wPendKey()))||{}}catch(e){return {}}};
+const wPendWrite=p=>{if(Object.keys(p).length)localStorage.setItem(wPendKey(),JSON.stringify(p));else localStorage.removeItem(wPendKey())};
 const wPendSet=(d,op)=>{const p=wPendRead();p[d]=op;wPendWrite(p)};
-const wPendClear=d=>{if(!S.shared)return;const p=wPendRead();delete p[d];wPendWrite(p)};
-const wRow=d=>{const r=S.water[d];return {check_date:d,inspector:r.by,recorded_at:r.at,source_device:r.from==='มือถือ'||r.from==='คอม'?r.from:null,readings:r.v||{}}};
+const wPendClear=d=>{const p=wPendRead();delete p[d];wPendWrite(p)};
+const wRow=d=>{const r=S.water[d];return {hcode:wH(),check_date:d,inspector:r.by,recorded_at:r.at,source_device:r.from==='มือถือ'||r.from==='คอม'?r.from:null,readings:r.v||{}}};
 async function wDbUpsert(d){
-  if(!S.shared)return;
-  const res=await sbFetch(SB_WATER+'?on_conflict=check_date',{method:'POST',headers:sbHeaders({'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify(wRow(d))});
+  const res=await sbFetch(SB_WATER+'?on_conflict=hcode,check_date',{method:'POST',headers:sbHeaders({'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify(wRow(d))});
   if(!res.ok)throw new Error('HTTP '+res.status);
 }
 async function wDbDelete(d){
-  if(!S.shared)return;
-  const res=await sbFetch(SB_WATER+'?check_date=eq.'+encodeURIComponent(d),{method:'DELETE',headers:sbHeaders({'Prefer':'return=minimal'})});
+  const res=await sbFetch(SB_WATER+'?hcode=eq.'+encodeURIComponent(wH())+'&check_date=eq.'+encodeURIComponent(d),{method:'DELETE',headers:sbHeaders({'Prefer':'return=minimal'})});
   if(!res.ok)throw new Error('HTTP '+res.status);
 }
-/* ส่งรายการที่ค้างในเครื่อง (ตอนต่อฐานข้อมูลไม่ได้) ขึ้นฐานข้อมูล */
+/* ส่งรายการที่ค้างในเครื่อง (ตอนต่อฐานข้อมูลไม่ได้) ขึ้นฐานข้อมูล ของหน่วยที่เปิดอยู่เท่านั้น */
 async function wFlushPending(){
-  const p=wPendRead();let sent=0;
+  const h=wH(),p=wPendRead();let sent=0;
   for(const d of Object.keys(p)){
-    try{if(p[d]==='del')await wDbDelete(d);else if(S.water[d])await wDbUpsert(d);wPendClear(d);sent++}catch(e){}
+    if(wH()!==h)break;
+    try{if(p[d]==='del')await wDbDelete(d);else if(S.water[d])await wDbUpsert(d);if(wH()===h)wPendClear(d);sent++}catch(e){}
   }
   return sent;
 }
-/* โหลดบันทึกระบบน้ำทั้งหมดจากฐานข้อมูล มาใส่ S.water (แท็บอื่นไม่เกี่ยว) */
+/* โหลดบันทึกระบบน้ำของหน่วยนี้จากฐานข้อมูล มาใส่ S.water */
 async function wDbLoad(){
-  if(!S.shared){wDbMsg=null;return true}
-  const h=S.hcode;
+  const h=S.hcode,hk=wH();
   try{
+    const local={...(S.water||{})};
+    if(!S.waterPushed){Object.keys(local).forEach(d=>{if(local[d]&&!wPendRead()[d])wPendSet(d,'put')});S.waterPushed=true;save()}
     const flushed=await wFlushPending();
-    const res=await sbFetch(SB_WATER+'?select=check_date,inspector,recorded_at,source_device,readings&order=check_date.asc',{headers:sbHeaders()});
+    const res=await sbFetch(SB_WATER+'?hcode=eq.'+encodeURIComponent(hk)+'&select=check_date,inspector,recorded_at,source_device,readings&order=check_date.asc',{headers:sbHeaders()});
     if(!res.ok)throw new Error('HTTP '+res.status);
     const rows=await res.json();if(S.hcode!==h)return false;
     const pend=wPendRead(),w={};
-    rows.forEach(r=>{w[r.check_date]={by:r.inspector,at:r.recorded_at,from:r.source_device||'',v:r.readings||{}}});
+    rows.forEach(r=>{w[r.check_date]={by:r.inspector,at:r.recorded_at,from:r.source_device||'',v:r.readings||{},hcode:hk}});
     Object.keys(pend).forEach(d=>{if(pend[d]==='del')delete w[d];else if(S.water[d])w[d]=S.water[d]});
     S.water=w;save();
     const left=Object.keys(wPendRead()).length;
@@ -896,6 +902,211 @@ async function wDbLoad(){
     wDbMsg={cls:'bad',text:'ต่อฐานข้อมูลไม่ได้ กำลังแสดงข้อมูลที่บันทึกไว้ในเครื่องนี้'};
     return false;
   }
+}
+const unitSettings=()=>{const u=S0();return {name:u.name||S.hcodeName||'',unit:u.unit||{},docs:u.docs||[],fee:u.fee||null,pkg:u.pkg||null}};
+const unitHasLocal=()=>{const st=unitSettings();return !!(st.name||Object.keys(st.unit).length||st.docs.length||st.fee||st.pkg)};
+const unitPendKey=h=>'hd2UnitPending:'+(h||unitH()||'');
+async function unitPush(){
+  const h=unitH();if(!h)return;
+  const u=S0(),settings=unitSettings();
+  if(!settings||typeof settings!=='object'||Array.isArray(settings))throw new Error('settings');
+  const body={hcode:h,unit_name:u.name||S.hcodeName||'',package_code:(u.pkg&&u.pkg.t)||'',settings,updated_at:new Date().toISOString()};
+  try{
+    const res=await sbFetch(SB_UNITS+'?on_conflict=hcode',{method:'POST',headers:sbHeaders({'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify(body)});
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    localStorage.removeItem(unitPendKey(h));
+  }catch(e){localStorage.setItem(unitPendKey(h),'1');throw e}
+}
+async function unitPull(){
+  const h=unitH();if(!h)return false;
+  try{
+    if(localStorage.getItem(unitPendKey(h)))await unitPush();
+    const res=await sbFetch(SB_UNITS+'?hcode=eq.'+encodeURIComponent(h)+'&select=hcode,unit_name,package_code,settings',{headers:sbHeaders()});
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    const rows=await res.json();if(S.hcode!==h)return false;
+    const row=rows[0];
+    if(row){
+      const st=row.settings&&typeof row.settings==='object'&&!Array.isArray(row.settings)?row.settings:{};
+      const remote=!!(row.unit_name||st.name||Object.keys(st.unit||{}).length||(st.docs||[]).length||st.fee||st.pkg||row.package_code);
+      if(remote){
+        const u=S0();
+        if(row.unit_name||st.name){u.name=row.unit_name||st.name;S.hcodeName=u.name}
+        if(st.unit&&typeof st.unit==='object'&&!Array.isArray(st.unit))u.unit=st.unit;
+        if(Array.isArray(st.docs))u.docs=st.docs.filter(d=>d&&typeof d.n==='string');
+        if(st.fee&&typeof st.fee==='object')u.fee=st.fee;
+        if(st.pkg&&typeof st.pkg==='object')u.pkg=st.pkg;
+        applyFee();save();head();
+        return true;
+      }
+    }
+    if(unitHasLocal())await unitPush();
+    return true;
+  }catch(e){return false}
+}
+/* QR ในเครื่อง: สร้างจากลิงก์หน่วย ไม่พึ่งบริการภายนอก */
+function qrMatrix(text, eccPref){
+  const ECC={L:1,M:0,Q:3,H:2};
+  const EXP=new Uint8Array(512), LOG=new Uint8Array(256);
+  for(let i=0,x=1;i<255;i++){EXP[i]=x;LOG[x]=i;x<<=1;if(x&256)x^=0x11d}
+  for(let i=255;i<512;i++)EXP[i]=EXP[i-255];
+  const mul=(a,b)=>a&&b?EXP[LOG[a]+LOG[b]]:0;
+  const bytes=typeof text==='string'?new TextEncoder().encode(text):text;
+  const ALIGN=[
+    [],[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],
+    [6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],
+    [6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],
+    [6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],
+    [6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],
+    [6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]
+  ];
+  /* Full block table: [ecPerBlock, g1Blocks, g1Data, g2Blocks, g2Data] */
+  const BLK={
+    L:[[7,1,19],[10,1,34],[15,1,55],[20,1,80],[26,1,108],[18,2,68],[20,2,78],[24,2,97],[30,2,116],[18,2,68,2,69],[20,4,81],[24,2,92,2,93],[26,4,107],[30,3,115,1,116],[22,5,87,1,88],[24,5,98,1,99],[28,1,107,5,108],[30,5,120,1,121],[28,3,113,4,114],[28,3,107,5,108],[28,4,116,4,117],[28,2,111,7,112],[30,4,121,5,122],[30,6,117,4,118],[26,8,106,4,107],[28,10,114,2,115],[30,8,122,4,123],[30,3,117,10,118],[30,7,116,7,117],[30,5,115,10,116],[30,13,115,3,116],[30,17,115],[30,17,115,1,116],[30,13,115,6,116],[30,12,121,7,122],[30,6,121,14,122],[30,17,122,4,123],[30,4,122,18,123],[30,20,117,4,118],[30,19,118,6,119]],
+    M:[[10,1,16],[16,1,28],[26,1,44],[18,2,32],[24,2,43],[16,4,27],[18,4,31],[22,2,38,2,39],[22,3,36,2,37],[26,4,43,1,44],[30,1,50,4,51],[22,6,36,2,37],[22,8,37,1,38],[24,4,40,5,41],[24,5,41,5,42],[28,7,45,3,46],[28,10,46,1,47],[26,9,43,4,44],[26,3,44,11,45],[26,3,41,13,42],[26,17,42],[28,17,46],[28,4,47,14,48],[28,6,45,14,46],[28,8,47,13,48],[28,19,46,4,47],[28,22,45,3,46],[28,3,45,23,46],[28,21,45,7,46],[28,19,47,10,48],[28,2,46,29,47],[28,10,46,23,47],[28,14,46,21,47],[28,14,46,23,47],[28,12,47,26,48],[28,6,47,34,48],[28,29,46,14,47],[28,13,46,32,47],[28,40,47,7,48],[28,18,47,31,48]],
+    Q:[[13,1,13],[22,1,22],[18,2,17],[26,2,24],[18,2,15,2,16],[24,4,19],[18,2,14,4,15],[22,4,18,2,19],[20,4,16,4,17],[24,6,19,2,20],[28,4,22,4,23],[26,4,20,6,21],[24,8,20,4,21],[20,11,16,5,17],[30,5,24,7,25],[24,15,19,2,20],[28,1,22,15,23],[28,17,22,1,23],[26,17,21,4,22],[30,15,24,5,25],[28,17,22,6,23],[30,7,24,16,25],[30,11,24,14,25],[30,11,24,16,25],[30,7,24,22,25],[28,28,22,6,23],[30,8,23,26,24],[30,4,24,31,25],[30,1,23,37,24],[30,15,24,25,25],[30,42,24,1,25],[30,10,24,35,25],[30,29,24,19,25],[30,44,24,7,25],[30,39,24,14,25],[30,46,24,10,25],[30,49,24,10,25],[30,48,24,14,25],[30,43,24,22,25],[30,34,24,34,25]],
+    H:[[17,1,9],[28,1,16],[22,2,13],[16,4,9],[22,2,11,2,12],[28,4,15],[26,4,13,1,14],[26,4,14,2,15],[24,4,12,4,13],[28,6,15,2,16],[24,3,12,8,13],[28,7,14,4,15],[22,12,11,4,12],[24,11,12,5,13],[24,11,12,7,13],[30,3,15,13,16],[28,2,14,17,15],[28,2,14,19,15],[26,9,13,16,14],[28,15,15,10,16],[30,19,16,6,17],[24,34,13],[30,16,15,14,16],[30,30,16,2,17],[30,22,15,13,16],[30,33,16,4,17],[30,12,15,28,16],[30,11,15,31,16],[30,19,15,26,16],[30,23,15,25,16],[30,23,15,28,16],[30,19,15,35,16],[30,11,15,46,16],[30,59,16,1,17],[30,22,15,41,16],[30,2,15,64,16],[30,24,15,46,16],[30,42,15,32,16],[30,10,15,67,16],[30,20,15,61,16]]
+  };
+  const dataCap=(ver,lv)=>{const b=BLK[lv][ver-1];return b[1]*b[2]+(b[3]||0)*(b[4]||0)};
+  const levels=eccPref==='L'?['L']:['M','L'];
+  let ver=0,lv='M',cap=0;
+  outer: for(const tryLv of levels){
+    for(let v=1;v<=40;v++){
+      const cc=v<10?8:16;
+      const need=4+cc+bytes.length*8+4;
+      if(need<=dataCap(v,tryLv)*8){ver=v;lv=tryLv;cap=dataCap(v,tryLv);break outer}
+    }
+  }
+  if(!ver)throw new Error('QR data too long');
+  const bits=[];
+  const put=(val,n)=>{for(let i=n-1;i>=0;i--)bits.push((val>>>i)&1)};
+  put(4,4);put(bytes.length,ver<10?8:16);bytes.forEach(b=>put(b,8));
+  const maxBits=cap*8;for(let i=0;i<4&&bits.length<maxBits;i++)bits.push(0);
+  while(bits.length%8)bits.push(0);
+  const data=[];for(let i=0;i<bits.length;i+=8){let v=0;for(let j=0;j<8;j++)v=(v<<1)|bits[i+j];data.push(v)}
+  const PAD=[0xec,0x11];let pi=0;while(data.length<cap)data.push(PAD[pi++%2]);
+  const blk=BLK[lv][ver-1], ecLen=blk[0], groups=[{n:blk[1],d:blk[2]}];
+  if(blk[3])groups.push({n:blk[3],d:blk[4]});
+  const rsGen=n=>{let g=[1];for(let i=0;i<n;i++){const ng=Array(g.length+1).fill(0);for(let j=0;j<g.length;j++){ng[j]^=g[j];ng[j+1]^=mul(g[j],EXP[i])}g=ng}return g};
+  const rsEnc=(data,n)=>{const gen=rsGen(n),ecc=Array(n).fill(0);data.forEach(b=>{const f=b^ecc[0];ecc.shift();ecc.push(0);if(f)for(let i=0;i<n;i++)ecc[i]^=mul(gen[i+1],f)});return ecc};
+  const blocks=[], ecs=[];let off=0;
+  groups.forEach(g=>{for(let i=0;i<g.n;i++){const d=data.slice(off,off+g.d);off+=g.d;blocks.push(d);ecs.push(rsEnc(d,ecLen))}});
+  const out=[];
+  const maxD=Math.max(...blocks.map(b=>b.length));
+  for(let i=0;i<maxD;i++)blocks.forEach(b=>{if(i<b.length)out.push(b[i])});
+  for(let i=0;i<ecLen;i++)ecs.forEach(e=>out.push(e[i]));
+  const size=ver*4+17;
+  const mod=Array.from({length:size},()=>Array(size).fill(null));
+  const finder=(r,c)=>{for(let y=-1;y<=7;y++)for(let x=-1;x<=7;x++){const rr=r+y,cc=c+x;if(rr<0||cc<0||rr>=size||cc>=size)continue;const on=x>=0&&x<=6&&y>=0&&y<=6&&(x===0||x===6||y===0||y===6||(x>=2&&x<=4&&y>=2&&y<=4));mod[rr][cc]=on?1:0}};
+  finder(0,0);finder(0,size-7);finder(size-7,0);
+  for(let i=8;i<size-8;i++){if(mod[6][i]==null)mod[6][i]=i%2===0?1:0;if(mod[i][6]==null)mod[i][6]=i%2===0?1:0}
+  ALIGN[ver].forEach(r=>ALIGN[ver].forEach(c=>{
+    if((r<9&&c<9)||(r<9&&c>size-9)||(r>size-9&&c<9))return;
+    for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++)mod[r+y][c+x]=(Math.max(Math.abs(x),Math.abs(y))!==1)?1:0;
+  }));
+  mod[size-8][8]=1;
+  /* จองช่อง format / version ไว้ก่อน ยังไม่ใส่บิตข้อมูล */
+  for(let i=0;i<9;i++){if(mod[8][i]==null)mod[8][i]=0;if(mod[i][8]==null)mod[i][8]=0}
+  for(let i=0;i<8;i++){if(mod[8][size-1-i]==null)mod[8][size-1-i]=0;if(mod[size-1-i][8]==null)mod[size-1-i][8]=0}
+  if(ver>=7){for(let i=0;i<6;i++)for(let j=0;j<3;j++){mod[size-11+j][i]=0;mod[i][size-11+j]=0}}
+  const reserved=(r,c)=>{
+    if(r===6||c===6)return true;
+    if(r<9&&c<9)return true;
+    if(r<9&&c>=size-8)return true;
+    if(r>=size-8&&c<9)return true;
+    if(ver>=7&&((r<6&&c>=size-11&&c<size-8)||(c<6&&r>=size-11&&r<size-8)))return true;
+    return ALIGN[ver].some(ar=>ALIGN[ver].some(ac=>Math.abs(r-ar)<=2&&Math.abs(c-ac)<=2&&!((ar<9&&ac<9)||(ar<9&&ac>size-9)||(ar>size-9&&ac<9))));
+  };
+  let bi=0,bit=7,up=true;
+  for(let col=size-1;col>0;col-=2){
+    if(col===6)col--;
+    for(let i=0;i<size;i++){
+      const r=up?size-1-i:i;
+      for(let dc=0;dc<2;dc++){
+        const c=col-dc;if(mod[r][c]!=null)continue;
+        let v=0;if(bi<out.length){v=(out[bi]>>>bit)&1;if(--bit<0){bit=7;bi++}}
+        mod[r][c]=v;
+      }
+    }
+    up=!up;
+  }
+  const maskFn=[
+    (r,c)=>(r+c)%2===0,(r,c)=>r%2===0,(r,c)=>c%3===0,(r,c)=>(r+c)%3===0,
+    (r,c)=>(Math.floor(r/2)+Math.floor(c/3))%2===0,(r,c)=>(r*c)%2+(r*c)%3===0,
+    (r,c)=>((r*c)%2+(r*c)%3)%2===0,(r,c)=>((r+c)%2+(r*c)%3)%2===0
+  ];
+  const applyMask=(src,m)=>src.map((row,r)=>row.map((v,c)=>reserved(r,c)?v:v^(maskFn[m](r,c)?1:0)));
+  const bchFmt=d=>{let x=d<<10;for(let i=14;i>=10;i--)if((x>>>i)&1)x^=0x537<< (i-10);return ((d<<10)|x)^0x5412};
+  const bchVer=d=>{let x=d<<12;for(let i=17;i>=12;i--)if((x>>>i)&1)x^=0x1f25<<(i-12);return (d<<12)|x};
+  const placeFmt=(g,mask)=>{
+    const bits=bchFmt((ECC[lv]<<3)|mask);
+    const put=(r,c,i)=>{g[r][c]=(bits>>>(14-i))&1};
+    for(let i=0;i<=5;i++)put(8,i,i);
+    put(8,7,6);put(8,8,7);put(7,8,8);
+    for(let i=9;i<15;i++)put(14-i,8,i);
+    for(let i=0;i<8;i++)put(size-1-i,8,i);
+    for(let i=8;i<15;i++)put(8,size-15+i,i);
+    g[size-8][8]=1;
+  };
+  const placeVer=g=>{
+    if(ver<7)return;const bits=bchVer(ver);
+    for(let i=0;i<18;i++){const b=(bits>>>i)&1,a=Math.floor(i/3),m=i%3;g[size-11+m][a]=b;g[a][size-11+m]=b}
+  };
+  const penalty=g=>{
+    let p=0;
+    const run=(get)=>{for(let a=0;a<size;a++){let last=-1,len=0;for(let b=0;b<size;b++){const v=get(a,b);if(v===last)len++;else{if(len>=5)p+=len-2;last=v;len=1}}if(len>=5)p+=len-2}};
+    run((a,b)=>g[a][b]);run((a,b)=>g[b][a]);
+    for(let r=0;r<size-1;r++)for(let c=0;c<size-1;c++){const v=g[r][c];if(v===g[r][c+1]&&v===g[r+1][c]&&v===g[r+1][c+1])p+=3}
+    const pat=(get)=>{for(let a=0;a<size;a++){let s='';for(let b=0;b<size;b++)s+=get(a,b);for(let i=0;i<=size-7;i++){const w=s.slice(i,i+7);if(w==='1011101'&&(s.slice(Math.max(0,i-4),i)==='0000'||s.slice(i+7,i+11)==='0000'))p+=40}}};
+    pat((a,b)=>g[a][b]);pat((a,b)=>g[b][a]);
+    let dark=0;g.forEach(row=>row.forEach(v=>dark+=v));
+    p+=Math.floor(Math.abs(dark*100/(size*size)-50)/5)*10;
+    return p;
+  };
+  let best=null,bestP=1e15,bestM=0;
+  for(let m=0;m<8;m++){
+    const g=applyMask(mod,m);placeFmt(g,m);placeVer(g);
+    const p=penalty(g);if(p<bestP){bestP=p;best=g;bestM=m}
+  }
+  return {size,modules:best,version:ver,ecc:lv,mask:bestM};
+}
+function qrSvg(text,px){
+  const q=qrMatrix(text), n=q.size, quiet=4, dim=n+quiet*2, scale=px||8;
+  let d='';
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.modules[r][c])d+=`M${c+quiet} ${r+quiet}h1v1h-1z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim} ${dim}" width="${dim*scale}" height="${dim*scale}" shape-rendering="crispEdges"><rect width="${dim}" height="${dim}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+
+const unitLink=(water)=>{
+  const h=unitH();if(!h)return '';
+  const u=new URL(location.origin+location.pathname);
+  u.searchParams.set('hcode',h);
+  const nm=(S.hcodeName||S0().name||'').trim();
+  if(nm)u.searchParams.set('name',nm);
+  return u.origin+u.pathname+u.search+(water?'#water':'');
+};
+let qrWater=true;
+function qrPaint(cv,text){
+  const q=qrMatrix(text),quiet=4,n=q.size,dim=n+quiet*2,px=Math.max(4,Math.floor(280/dim));
+  cv.width=cv.height=dim*px;const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);ctx.fillStyle='#111';
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.modules[r][c])ctx.fillRect((c+quiet)*px,(r+quiet)*px,px,px);
+}
+async function copyText(t){
+  try{await navigator.clipboard.writeText(t);return true}catch(e){
+    const i=document.createElement('textarea');i.value=t;document.body.appendChild(i);i.select();
+    try{return document.execCommand('copy')}finally{i.remove()}
+  }
+}
+function printQrPoster(){
+  const url=unitLink(qrWater),name=S.hcodeName||S0().name||'หน่วยไตเทียม';
+  let box=$('#qrPrint');if(box)box.remove();
+  box=document.createElement('div');box.id='qrPrint';box.className='qrprint';
+  box.innerHTML=`<div class="qrp"><div class="qrpk">หน่วยไตเทียม</div><h1>${esc(name)}</h1><div class="qrph num">HCode ${esc(S.hcode)}</div>
+    <div class="qrimg">${qrSvg(url,10)}</div>
+    <p>เปิดกล้องมือถือ แล้วส่องที่ QR Code นี้<br>${qrWater?'เพื่อเปิดหน้าบันทึกระบบน้ำของหน่วยนี้':'เพื่อเข้าใช้งานหน่วยนี้'}</p></div>`;
+  document.body.appendChild(box);document.body.classList.add('printqr');
+  const done=()=>{document.body.classList.remove('printqr');box.remove();removeEventListener('afterprint',done)};
+  addEventListener('afterprint',done);print();
 }
 let wLoading=false;
 async function wOpen(){
@@ -1005,14 +1216,14 @@ function waterDay(){
     const keep={};Object.keys(V).forEach(k=>{if(V[k]!=='')keep[k]=V[k]});
     const d=wDay;S.water[d]={by,at:new Date().toISOString(),from:DEV(),v:keep,hcode:S.hcode};localStorage.setItem('hd2By:'+S.hcode,by);save();
     const btn=$('#wSend');btn.disabled=true;btn.textContent='กำลังบันทึก…';
-    try{await wDbUpsert(d);wPendClear(d);wDbMsg={cls:'ok',text:S.shared?'บันทึกขึ้นฐานข้อมูลแล้ว':'บันทึกแล้ว'}}
+    try{await wDbUpsert(d);wPendClear(d);wDbMsg={cls:'ok',text:'บันทึกขึ้นฐานข้อมูลแล้ว'}}
     catch(e){wPendSet(d,'put');wDbMsg={cls:'bad',text:'บันทึกไว้ในเครื่องนี้แล้ว แต่ต่อฐานข้อมูลไม่ได้ ระบบจะส่งขึ้นฐานข้อมูลให้เองเมื่อเปิดหน้าระบบน้ำได้อีกครั้ง'}}
     if(wDay===d&&location.hash.slice(1).split('/')[0]==='water'){waterDay();toTop()}};
   if($('#wDel'))$('#wDel').onclick=async()=>{
     const d=wDay;
-    if(!await confirmBox('ลบบันทึกระบบน้ำ',`ลบบันทึกระบบน้ำวันที่ ${th(d)}${S.shared?' ออกจากฐานข้อมูล':''}? เมื่อลบแล้วจะกู้คืนไม่ได้`,'ลบ',true))return;
+    if(!await confirmBox('ลบบันทึกระบบน้ำ',`ลบบันทึกระบบน้ำวันที่ ${th(d)} ออกจากฐานข้อมูล? เมื่อลบแล้วจะกู้คืนไม่ได้`,'ลบ',true))return;
     delete S.water[d];save();
-    try{await wDbDelete(d);wPendClear(d);wDbMsg={cls:'ok',text:'ลบบันทึกวันที่ '+th(d)+(S.shared?' จากฐานข้อมูล':'')+'แล้ว'}}
+    try{await wDbDelete(d);wPendClear(d);wDbMsg={cls:'ok',text:'ลบบันทึกวันที่ '+th(d)+' จากฐานข้อมูลแล้ว'}}
     catch(e){wPendSet(d,'del');wDbMsg={cls:'bad',text:'ลบในเครื่องนี้แล้ว แต่ต่อฐานข้อมูลไม่ได้ ระบบจะลบจากฐานข้อมูลให้เองเมื่อเปิดหน้าระบบน้ำได้อีกครั้ง'}}
     wDay=null;waterPick();toTop()};
   draw();
@@ -1123,12 +1334,23 @@ let setDirty=false,setTab='unit',setSec='A';
 async function leaveSet(){if(!setDirty)return true;
   const ok=await ask({title:'ยังไม่ได้บันทึก',body:'ข้อมูลที่แก้ในหน้านี้ยังไม่ได้บันทึก ถ้าออกตอนนี้ที่แก้ไว้จะหายไป',buttons:[{label:'กลับไปแก้ต่อ',value:false,cancel:true},{label:'ทิ้งการแก้ไข',cls:'red',value:true}]});
   if(ok)setDirty=false;return !!ok}
-const SETT={unit:'ข้อมูลหน่วย',docs:'แพทย์และยา',rate:'อัตราเบิก',pkg:'แพ็คเกจ',backup:'สำรองข้อมูล'};
+const SETT={unit:'ข้อมูลหน่วย',docs:'แพทย์และยา',rate:'อัตราเบิก',pkg:'แพ็คเกจ',qr:'QR Code',backup:'สำรองข้อมูล'};
 function renderSet(t){
   if(SETT[t])setTab=t;
-  $('#main').innerHTML=`<div class="tabs stabs">${Object.entries(SETT).map(([k,l])=>`<button type="button" data-st="${k}" class="${k===setTab?'on':''}">${l}</button>`).join('')}</div><div class="sheet"><div class="uline"><span>หน่วยที่ใช้งานอยู่ HCode</span><b class="num">${esc(S.hcode||'-')}</b><span>${esc(S.hcodeName||'')}</span></div><div id="setB"></div></div>`;
+  $('#main').innerHTML=`<div class="tabs stabs">${Object.entries(SETT).map(([k,l])=>`<button type="button" data-st="${k}" class="${k===setTab?'on':''}">${l}</button>`).join('')}</div><div class="sheet"><div class="uline"><span>หน่วยที่ใช้งานอยู่ HCode</span><b class="num">${esc(S.hcode||'-')}</b><span>${esc(S.hcodeName||'')}</span></div>
+    <form class="usw" id="uSw"><label class="f">เปิดหน่วยด้วย HCode<input class="in num" id="swH" inputmode="numeric" maxlength="5" placeholder="ตัวเลข 5 หลัก" value="${esc(S.hcode||'')}"></label>
+    <button type="submit" class="btn pri">เปิดหน่วย</button>${S.hcode?`<button type="button" class="btn" id="swQ">QR Code</button>`:''}</form>
+    <div id="setB"></div></div>`;
   $$('[data-st]').forEach(b=>b.onclick=async()=>{if(b.dataset.st!==setTab&&await leaveSet()){setTab=b.dataset.st;renderSet()}});
-  setDirty=false;({unit:setUnit,docs:setDocs,rate:setRate,pkg:setPkg,backup:setBackup})[setTab]();
+  $('#uSw').onsubmit=async e=>{e.preventDefault();const h=$('#swH').value.trim();
+    if(!/^\d{5}$/.test(h)){await info('ยังเปิดหน่วยไม่ได้','HCode ต้องเป็นตัวเลข 5 หลัก');$('#swH').focus();return}
+    if(h===S.hcode){saved('ใช้หน่วยนี้อยู่แล้ว');return}
+    if(!await leaveSet())return;
+    const has=!!(localStorage.getItem(unitKey(h))||localStorage.getItem('hd2'));
+    if(S.hcode||has){if(!await confirmBox('เปลี่ยนหน่วย',`เปลี่ยนจาก <b class="num">${esc(S.hcode||'ยังไม่ระบุรหัส')}</b> ไปใช้หน่วย <b class="num">${esc(h)}</b>?<br>${has?'จะแสดงข้อมูลของหน่วยนั้นที่มีในเครื่องนี้':'หน่วยนี้ยังไม่มีข้อมูลในเครื่อง จะเริ่มจากว่าง'}<br><span class="muted">ข้อมูลของหน่วยเดิมยังอยู่ ใส่รหัสเดิมเพื่อกลับมาได้</span>`,'เปลี่ยนหน่วย'))return}
+    useUnit(h);wDay=null;wDbMsg=null;await unitPull();head();renderSet();saved('เปลี่ยนหน่วยแล้ว')};
+  if($('#swQ'))$('#swQ').onclick=async()=>{if(await leaveSet()){setTab='qr';renderSet()}};
+  setDirty=false;({unit:setUnit,docs:setDocs,rate:setRate,pkg:setPkg,qr:setQr,backup:setBackup})[setTab]();
 }
 const saved=m=>{const e=$('#setMsg');if(e)e.innerHTML=`<span class="durok">✓ ${m}</span>`};
 function setUnit(){
@@ -1164,11 +1386,11 @@ function setUnit(){
           /* เปลี่ยนรหัส = เปิดข้อมูลของหน่วยนั้น ข้อมูลหน่วยเดิมยังอยู่ */
           const has=!!(localStorage.getItem(unitKey(h))||localStorage.getItem('hd2'));
           if(!await confirmBox('เปลี่ยนหน่วย',`เปลี่ยนจาก <b class="num">${esc(S.hcode||'ยังไม่ระบุรหัส')}</b> ไปใช้หน่วย <b class="num">${esc(h)}</b>?<br>${has?'จะแสดงข้อมูลของหน่วยนั้นที่มีในเครื่องนี้':'หน่วยนี้ยังไม่มีข้อมูลในเครื่อง จะเริ่มจากว่าง'}<br><span class="muted">ข้อมูลของหน่วยเดิมยังอยู่ ใส่รหัสเดิมเพื่อกลับมาได้ · ที่แก้ค้างไว้ในหน้านี้จะไม่ถูกบันทึก</span>`,'เปลี่ยนหน่วย'))return;
-          useUnit(h);setDirty=false;head();renderSet();saved('เปลี่ยนหน่วยแล้ว');return}
+          useUnit(h);setDirty=false;wDay=null;wDbMsg=null;await unitPull();head();renderSet();saved('เปลี่ยนหน่วยแล้ว');return}
         if(!S.hcode)useUnit(h);
         S.hcodeName=S0().name=cur['ชื่อหน่วยไตเทียม']||''}
       cur.list=cur.list.filter(r=>Object.values(r).some(Boolean));if(!rf)delete cur.list;
-      S0().unit[id]=cur;save();setDirty=false;head();renderSet();saved('บันทึกแล้ว')};
+      S0().unit[id]=cur;save();setDirty=false;head();renderSet();saved('บันทึกแล้ว');unitPush().catch(()=>{});};
   };
   if(id==='A'&&S.hcodeName)cur['ชื่อหน่วยไตเทียม']=S.hcodeName;
   draw();
@@ -1190,7 +1412,7 @@ function setDocs(q=''){
         value:o=>({n:$('#eN',o).value.trim(),lic:$('#eL',o).value.trim(),on:$('#eO',o).checked})}]});
     if(!v)return;if(v==='del'){if(!await confirmBox('ลบแพทย์',`ลบ <b>${esc(d.n)}</b> ออกจากรายชื่อแพทย์? ลบแล้วกู้คืนไม่ได้`,'ลบแพทย์',true))return;S0().docs.splice(i,1)}
     else if(i==null)S0().docs.push(v);else S0().docs[i]=v;
-    save();setDocs(q)};
+    save();setDocs(q);unitPush().catch(()=>{})};
   $('#dAdd').onclick=()=>edit(null);$$('[data-d]',$('#setB')).forEach(r=>r.onclick=()=>edit(+r.dataset.d));
 }
 function setRate(){
@@ -1204,7 +1426,7 @@ function setRate(){
     $$('[data-r]',F).forEach(i=>{const [k,f]=i.dataset.r.split('|');const t=i.value.trim().replace(/,/g,'');const n=t===''?null:num(t);const er=t!==''&&(n==null||n<0||!/^[\d๐-๙.]+$/.test(t));i.style.borderColor=er?'var(--danger)':'';if(er)bad=bad||i;(o[k]=o[k]||{})[f]=n});
     if(bad){await info('ยังบันทึกไม่ได้','อัตราเบิกต้องเป็นตัวเลข 0 ขึ้นไป');bad.focus();return}
     if(!await confirmBox('บันทึกอัตราเบิก','ยอดเบิกในฟอร์มและรายงานจะคิดด้วยอัตราใหม่','บันทึก'))return;
-    S0().fee=o;applyFee();save();setDirty=false;setRate();saved('บันทึกแล้ว')};
+    S0().fee=o;applyFee();save();setDirty=false;setRate();saved('บันทึกแล้ว');unitPush().catch(()=>{})};
 }
 /* แพ็คเกจ: แต่ละหน่วยเลือกและต่ออายุเอง เก็บแยกตาม HCode ใน S.units[hcode].pkg={t,cyc,from,to,auto}
    ยังไม่มีราคา ยังไม่ผูกกับการชำระเงิน และยังไม่ปิดเมนูตามแพ็คเกจ */
@@ -1227,7 +1449,7 @@ function setPkg(){
     <div class="pkhd"><h3>เลือกแพ็คเกจ</h3><div class="rad" role="radiogroup" aria-label="รอบการใช้งาน">${['m','y'].map(c=>`<label><input type="radio" name="pkC" value="${c}" ${pkCyc===c?'checked':''}>${cycT(c)}</label>`).join('')}</div></div>
     <div class="pkg3">${PKGS.map(x=>{const me=cur&&cur.id===x.id&&!end,same=me&&P.cyc===pkCyc;return `<div class="scard pkc ${me?'me':''}"><h3>${x.n}</h3><p class="pkn2"><b class="num">${x.cases||'ไม่จำกัด'}</b> ${x.cases?'เคส/เดือน':'เคส'}</p><ul>${x.f.map(t=>`<li>${t}</li>`).join('')}</ul><button type="button" class="btn ${same?'':'pri'}" data-pk="${x.id}" ${same?'disabled':''}>${same?'✓ ใช้แพ็คเกจนี้อยู่':me?'เปลี่ยนเป็น'+cycT(pkCyc):cur&&!end?'เปลี่ยนเป็นแพ็คเกจนี้':'เลือกแพ็คเกจนี้'}</button></div>`}).join('')}</div>
     <p class="muted mt2">ตอนนี้ทุกหน่วยใช้ได้ทุกเมนูไม่ว่าจะเลือกแพ็คเกจหรือไม่ · ยังไม่กำหนดราคา และยังไม่มีการเรียกเก็บเงินในระบบ</p><span id="setMsg" role="status"></span>`;
-  const done=m=>{save();setPkg();saved(m)};
+  const done=m=>{save();setPkg();saved(m);unitPush().catch(()=>{})};
   $$('[name=pkC]').forEach(r=>r.onchange=()=>{pkCyc=r.value;setPkg();$(`[name=pkC][value=${pkCyc}]`).focus()});
   $$('[data-pk]').forEach(b=>b.onclick=async()=>{const x=PKGS.find(k=>k.id===b.dataset.pk),c=pkCyc,to=addCyc(TODAY,c),ch=cur&&!end;
     if(!await confirmBox(ch?'เปลี่ยนแพ็คเกจ':'เลือกแพ็คเกจ',`<b>${x.n}</b> ${cycT(c)}<br>เริ่มใช้ ${th(TODAY)} · ต่ออายุอัตโนมัติ ${th(to)}`,ch?'เปลี่ยนแพ็คเกจ':'เลือกแพ็คเกจ'))return;
@@ -1238,6 +1460,26 @@ function setPkg(){
     if(end)P.from=TODAY;P.to=to;done('ต่ออายุแล้ว')};
   if($('#pkA'))$('#pkA').onclick=async()=>{if(P.auto&&!await confirmBox('ปิดต่ออายุอัตโนมัติ',`แพ็คเกจใช้ได้ถึง ${th(P.to)} แล้วจะหมดอายุ กลับมาต่ออายุเองได้ทุกเมื่อ`,'ปิดต่ออายุ'))return;
     P.auto=!P.auto;done(P.auto?'เปิดต่ออายุอัตโนมัติแล้ว':'ปิดต่ออายุอัตโนมัติแล้ว')};
+}
+function setQr(){
+  if(!S.hcode){$('#setB').innerHTML=`<div class="scard"><h3>QR Code ของหน่วย</h3><p>ใส่ HCode 5 หลักก่อน จึงจะสร้าง QR Code ของหน่วยได้</p><button type="button" class="btn pri" id="qrNeed">ไปใส่ HCode</button></div>`;
+    $('#qrNeed').onclick=()=>{setTab='unit';setSec='A';renderSet()};return}
+  const url=unitLink(qrWater);
+  $('#setB').innerHTML=`<div class="scard qrbox"><h3>QR Code ของหน่วย</h3>
+    <p class="muted">เลือกหน้าที่ต้องการให้เปิดเมื่อสแกน แล้วคัดลอกลิงก์ ดาวน์โหลดรูป หรือพิมพ์โปสเตอร์ไปติดที่หน่วย</p>
+    <div class="rad" role="radiogroup" aria-label="หน้าที่เปิดจาก QR">
+      <label><input type="radio" name="qrT" value="home" ${qrWater?'':'checked'}>หน้าหลักของหน่วย</label>
+      <label><input type="radio" name="qrT" value="water" ${qrWater?'checked':''}>หน้าระบบน้ำ</label></div>
+    <div class="qrprev"><canvas id="qrCv" width="280" height="280" aria-label="QR Code ของหน่วย"></canvas>
+      <div class="qrside"><div><b>${esc(S.hcodeName||'หน่วยไตเทียม')}</b></div><div class="num">HCode ${esc(S.hcode)}</div>
+        <label class="f mt2">ลิงก์ของหน่วย<input class="in" id="qrUrl" readonly value="${esc(url)}"></label>
+        <div class="qract"><button type="button" class="btn" id="qrCopy">คัดลอกลิงก์</button><button type="button" class="btn" id="qrPng">ดาวน์โหลด PNG</button><button type="button" class="btn pri" id="qrPrn">พิมพ์โปสเตอร์</button></div>
+        <p class="muted" id="qrMsg" role="status"></p></div></div></div>`;
+  qrPaint($('#qrCv'),url);
+  $$('[name=qrT]').forEach(r=>r.onchange=()=>{qrWater=r.value==='water';setQr()});
+  $('#qrCopy').onclick=async()=>{const ok=await copyText(url);$('#qrMsg').textContent=ok?'คัดลอกลิงก์แล้ว':'คัดลอกไม่สำเร็จ กรุณาคัดลอกจากช่องลิงก์'};
+  $('#qrPng').onclick=()=>{const a=document.createElement('a');a.href=$('#qrCv').toDataURL('image/png');a.download='QR-'+S.hcode+(qrWater?'-water':'')+'.png';document.body.append(a);a.click();a.remove();$('#qrMsg').textContent='ดาวน์โหลดรูปแล้ว'};
+  $('#qrPrn').onclick=()=>printQrPoster();
 }
 /* กู้คืนทั้งหมด: ใส่ให้หน่วยตาม HCode ในไฟล์ (ไฟล์ไม่มีรหัส = หน่วยที่เปิดอยู่) */
 async function restoreAll(o){
@@ -1253,11 +1495,11 @@ async function restoreAll(o){
   const n={...d,hcode:h,base:false,reg:1,newP:P,cur:null,shared:c&&c.v===2?!!c.shared:!!d.shared};
   try{localStorage.setItem(k,JSON.stringify(n))}catch(x){await info('กู้คืนไม่ได้','พื้นที่เก็บข้อมูลของเบราว์เซอร์ไม่พอ ข้อมูลเดิมยังอยู่ครบ');return}
   if(h)localStorage.setItem('hd2Unit',h);
-  KEY=k;S=load();if(h)ownBy(h);addNewP();S.hcodeName=S0().name||'';applyFee();save();head();renderSet();saved('กู้คืนแล้ว')}
+  KEY=k;S=load();if(h)ownBy(h);addNewP();S.hcodeName=S0().name||'';applyFee();save();head();renderSet();saved('กู้คืนแล้ว');unitPush().catch(()=>{})}
 /* ไฟล์สำรอง: ข้อมูลทั้งหมดของหน่วยที่เปิดอยู่ (S ทั้งชุด + ทะเบียน P ตามลำดับเดิม เพราะรายการฟอกอ้างผู้ป่วยด้วยลำดับ) */
 const bkCount=(d,P)=>`ผู้ป่วย ${P.length} คน · รายการฟอก ${d.recs.length} · ระบบน้ำ ${Object.keys(d.water||{}).length} วัน · สต็อก ${(d.stock?.items||[]).length} รายการ`;
 function setBackup(){
-  const f=S.shared&&window.HD2_WATERDB?'<p class="muted">ผลตรวจน้ำของเครื่องนี้อยู่ในฐานข้อมูลกลาง กู้คืนแล้วจะแสดงตามฐานข้อมูลกลาง</p>':'';
+  const f=window.HD2_WATERDB?'<p class="muted">ผลตรวจน้ำของหน่วยนี้อยู่ในฐานข้อมูล กู้คืนแล้วจะแสดงตามฐานข้อมูลของ HCode นี้</p>':'';
   $('#setB').innerHTML=`<div class="stwo"><div class="scard"><h3>สำรองข้อมูลทั้งหมด</h3><p>ไฟล์เดียวมีครบ: ทะเบียนผู้ป่วย รายการฟอก สต็อก ระบบน้ำ และการตั้งค่าของหน่วยนี้</p><p class="muted">${bkCount(S,D.P)}</p>${f}<div class="warn">⚠ ไฟล์มีข้อมูลผู้ป่วย เก็บในที่ปลอดภัยนอกเครื่องนี้ และไม่ส่งต่อให้คนนอกหน่วย</div><button type="button" class="btn pri mt" id="bD">ดาวน์โหลดไฟล์สำรอง</button></div>
     <div class="scard"><h3>กู้คืนจากไฟล์</h3><p>เลือกไฟล์ที่ดาวน์โหลดจากหน้านี้ ระบบจะถามยืนยันก่อนใส่แทนข้อมูลปัจจุบัน</p><input type="file" id="bF" accept=".json,application/json" hidden><button type="button" class="btn" id="bP">เลือกไฟล์</button></div></div><div id="setMsg" class="mt2" role="status"></div>`;
   $('#bD').onclick=()=>{const b=new Blob([JSON.stringify({type:'hd2-all',at:new Date().toISOString(),hcode:S.hcode||'',hcodeName:S.hcodeName||'',P:D.P,data:S})],{type:'application/json'});
@@ -1269,7 +1511,7 @@ function setBackup(){
     const ok=o&&o.type==='hd2-settings'&&o.unit&&typeof o.unit==='object'&&Array.isArray(o.docs)&&(!o.fee||Object.keys(FEE0).every(k=>o.fee[k]&&num0(o.fee[k].fee)&&num0(o.fee[k].drug)));
     if(!ok){await info('เปิดไฟล์ไม่ได้','ไฟล์นี้ไม่ใช่ไฟล์สำรองที่ดาวน์โหลดจากหน้านี้');return}
     if(!await confirmBox('กู้คืนการตั้งค่า',`ใส่ให้หน่วย <b class="num">${esc(S.hcode||'-')}</b> จากไฟล์ของ HCode <b class="num">${esc(o.hcode||'-')}</b> · ข้อมูลหน่วย ${Object.keys(o.unit).length} หัวข้อ · แพทย์ ${o.docs.length} คน<br>ค่าปัจจุบันในเครื่องนี้จะถูกแทนที่`,'กู้คืน',true))return;
-    S.hcodeName=S0().name=String(o.hcodeName||'');S0().unit=o.unit;S0().docs=o.docs.filter(d=>d&&typeof d.n==='string');S0().fee=o.fee||undefined;applyFee();save();head();renderSet();saved('กู้คืนแล้ว')};
+    S.hcodeName=S0().name=String(o.hcodeName||'');S0().unit=o.unit;S0().docs=o.docs.filter(d=>d&&typeof d.n==='string');S0().fee=o.fee||undefined;applyFee();save();head();renderSet();saved('กู้คืนแล้ว');unitPush().catch(()=>{})};
 }
 
 /* ================= สต็อก ================= */
@@ -1357,5 +1599,6 @@ async function moveStock(sign){
 /* ข้อมูลจากเครื่องอื่นในเบราว์เซอร์เดียวกัน (แท็บอื่น) อัปเดตทันที */
 addEventListener('storage',e=>{if(e.key===KEY){S=load();addNewP();applyFee();if(!$('.ov')&&!setDirty)route()}});
 route();
+if(S.hcode)unitPull().then(ok=>{if(!ok)return;head();if(location.hash.slice(1).split('/')[0]==='set'&&!setDirty)renderSet()});
 if(QRH){if(PREV!==QRH.h&&!location.hash.startsWith('#water'))info('สแกน QR Code แล้ว',`HCode <b>${esc(QRH.h)}</b>${S.hcodeName?' · '+esc(S.hcodeName):''}`)}
 })();

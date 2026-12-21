@@ -820,3 +820,34 @@ body.printrep,html:has(body.printrep){background:#fff!important}
 .btn[data-e]:not(:disabled){background:#D6F0DE;border-color:#4F8F68;color:#1B5433}
 .btn[data-e]:not(:disabled):hover{background:#BFE5CB}
 .btn[data-e]:disabled{background:#EEF0F3;color:#5B6877}
+
+/*b270 config: สลับหน่วยด้วย HCode และสร้าง QR ของหน่วย */
+.stabs{flex-wrap:wrap}
+.usw{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end;margin:0 0 14px}
+.usw .f{flex:1 1 160px;min-width:0;max-width:240px}
+.usw .btn{flex:0 0 auto}
+.qrprev{display:grid;grid-template-columns:minmax(0,280px) minmax(0,1fr);gap:16px;align-items:start;margin-top:12px}
+.qrprev canvas{width:100%;max-width:280px;height:auto;border:1px solid var(--line);border-radius:var(--r);background:#fff}
+.qrside{min-width:0}
+.qrside b{font-size:18px}
+.qract{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.qrprint{display:none}
+.qrp{max-width:520px;margin:0 auto;text-align:center;padding:24px 16px;color:#1D2935}
+.qrpk{color:#183A5E;font-weight:700;letter-spacing:.04em}
+.qrp h1{font-size:28px;margin:8px 0 4px}
+.qrph{font-size:22px;font-weight:700;margin-bottom:16px}
+.qrimg svg{width:min(360px,80vw);height:auto;display:block;margin:0 auto 16px}
+.qrp p{font-size:18px;line-height:1.5;margin:0}
+@media (max-width:767px){
+  .qrprev{grid-template-columns:minmax(0,1fr)}
+  .qrprev canvas{margin:0 auto}
+  .usw .f{max-width:none;flex:1 1 100%}
+  .usw .btn{flex:1 1 auto}
+}
+@media print{
+  body.printqr>*:not(.qrprint){display:none!important}
+  body.printqr,html:has(body.printqr){background:#fff!important}
+  body.printqr .qrprint{display:block!important}
+  body.printqr .foot{display:none!important}
+  @page{size:A4 portrait;margin:16mm}
+}
