@@ -851,3 +851,6 @@ body.printrep,html:has(body.printrep){background:#fff!important}
   body.printqr .foot{display:none!important}
   @page{size:A4 portrait;margin:16mm}
 }
+/*b320 ข้อมูลที่กรอกค้างในฟอร์มการฟอก */
+.st.drt{background:#FFF3C4;color:#5C4300;border:1px solid #E0C15A;white-space:nowrap}
+.warn.drn{margin-bottom:10px}
