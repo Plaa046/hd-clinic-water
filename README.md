@@ -2,8 +2,8 @@
 
 หน้าจอชุดใหม่ที่วางหน้า ตำแหน่งปุ่ม ลำดับช่อง และสีที่มีความหมาย **ตามโปรแกรมเดิม สกส. HD 2.6.0** เพื่อให้เจ้าหน้าที่ที่ใช้โปรแกรมเดิมอยู่แล้วใช้ต่อได้โดยไม่ต้องเรียนใหม่ และเพิ่ม **สต็อก** กับ **ระบบน้ำ** ที่พยาบาลกรอกจากมือถือได้
 
-- เว็บ: https://qinkkung.github.io/HD-Clinic-UI.ver2/
-- คู่มือ: https://qinkkung.github.io/HD-Clinic-UI.ver2/manual.html
+- เว็บ: https://hd-clinic-water.vercel.app/
+- คู่มือ: https://hd-clinic-water.vercel.app/manual.html
 
 > **สถานะในคลังนี้:** คัดลอกจาก [HD Clinic UI ver.2](https://github.com/Qinkkung/HD-Clinic-UI.ver2) หน้าอื่นยังเก็บใน `localStorage` ของแต่ละเครื่อง และการส่ง/รับข้อมูลกับ สกส. ยังเป็นการทำงานในเครื่อง **ระบบน้ำ (`#water`) เชื่อมตาราง `water_daily_logs` ตาม HCode และข้อมูลหน่วยซิงก์ตาราง `clinic_units` บน Supabase** ด้วย publishable key เท่านั้น ไม่มีรหัสใช้ `hcode = shared` ทะเบียนผู้ป่วยใน `data.js` เริ่มต้นว่าง ไม่มีชื่อหรือ HN จริง
 
