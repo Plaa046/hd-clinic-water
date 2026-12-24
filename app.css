@@ -854,3 +854,30 @@ body.printrep,html:has(body.printrep){background:#fff!important}
 /*b320 ข้อมูลที่กรอกค้างในฟอร์มการฟอก */
 .st.drt{background:#FFF3C4;color:#5C4300;border:1px solid #E0C15A;white-space:nowrap}
 .warn.drn{margin-bottom:10px}
+/*b310 เพิ่มผู้ป่วยใหม่: ปุ่มอ่านบัตร และแถว วันเกิด เพศ สิทธิ์ */
+.dlg .btn.card{background:#0E7C66;border-color:#0E7C66;color:#fff;gap:8px;display:inline-flex;align-items:center;justify-content:center}
+.dlg .btn.card:hover{background:#0B6655}
+.dlg .btn.card:disabled{opacity:.6}
+#nCard:empty,#nErr:empty{display:none}
+.nrow>.f{flex:1 1 0;min-width:0}
+@media (max-width:767px){.dlg .btn.card{width:100%}.nrow>.f:first-child{flex:1 0 100%}}
+/*b330 ชื่อหน้าอยู่ตำแหน่งเดิมทุกหน้า ปุ่มทางขวาเพิ่มหรือหายไม่ดันชื่อ: จอกว้างอยู่กลางแถบ แท็บเล็ตชิดซ้ายหลัง HCode */
+@media (min-width:768px){
+  .top .row{position:relative}
+  .top .sp{flex:1}
+  .top .ttl{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none}
+}
+@media (min-width:768px) and (max-width:1023px){.top .ttl{left:192px;transform:translateY(-50%);text-align:left}}
+/*b340 รับผู้ป่วยส่งต่อ: ค้นหาแถวเดียว HREG + ชื่อหรือ HN ใช้ร่วมกับตาราง แล้วขึ้นการ์ดชื่อ */
+.rfg{display:grid;grid-template-columns:150px minmax(0,320px) minmax(0,200px) auto;gap:10px;align-items:end;justify-content:start}
+.rfc{margin-top:12px;padding:14px;background:#fff;border:1px solid #9CCBAE;border-radius:var(--r);max-width:640px}
+.rfn{font-size:18px;font-weight:700;padding:2px 0}
+.rff{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-top:12px}
+.rff .f{flex:0 1 200px;min-width:0}
+.rff .btn{min-width:110px}
+@media (max-width:767px){
+  .rfg{grid-template-columns:120px minmax(0,1fr)}
+  .rfg .rfa,.rfg .btn{grid-column:1/-1}
+  .rff .f{flex:1 1 130px}
+  .rff .btn{flex:1 1 100%}
+}
